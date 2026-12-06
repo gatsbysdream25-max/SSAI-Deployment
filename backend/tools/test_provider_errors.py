@@ -51,7 +51,11 @@ class Names(unittest.TestCase):
         cases = [(http_error(402, 'Payment Required'), pe.NO_CREDITS), (http_error(401, 'bad key'), pe.BAD_KEY),
                  (http_error(404, 'no such model'), pe.BAD_MODEL), (http_error(429, 'slow down'), pe.RATE_LIMITED),
                  (http_error(502, 'bad gateway'), pe.PROVIDER_ERROR), (requests.exceptions.ReadTimeout('x'), pe.TIMEOUT),
-                 (requests.exceptions.ConnectionError('refused'), pe.UNREACHABLE), (ValueError('odd'), pe.ERROR)]
+                 (requests.exceptions.ConnectionError('refused'), pe.UNREACHABLE), (ValueError('odd'), pe.ERROR),
+                 # (2026-11-28) Gemini's wrong key: a 400, not a 401, so it showed as a vague "error"
+                 (http_error(400, '{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}'),
+                  pe.BAD_KEY),
+                 (http_error(400, 'model gemini-9 is not found'), pe.BAD_MODEL), (http_error(400, 'bad request'), pe.ERROR)]
         for exc, want in cases:
             self.assertEqual(pe.classify(exc)[0], want, repr(exc))
 

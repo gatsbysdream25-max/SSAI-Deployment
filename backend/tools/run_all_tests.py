@@ -7,11 +7,13 @@
 Why this exists (consensus plan, Phase 0): a test that forgets to mock a provider call must not send anything to a
 cloud AI. Each test runs with
   1. the no-internet guard in tools/nocloud/ (public connections and DNS lookups are refused and logged);
-  2. every API key, token and password removed from its environment (a test that needs one sets a fake itself).
+  2. every API key, token and password removed from its environment (a test that needs one sets a fake itself);
+  3. an empty throwaway DATA_DIR, so nothing reads or writes the install it runs in (its .env, logs, database).
 The summary at the end lists any refused internet attempt, so a leak shows up as a number instead of staying quiet.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,18 +36,24 @@ def clean_environment(log_path, test_file):
     env["NOCLOUD_TEST"] = test_file
     # A test that makes a provider "run out of credits" must not leave it resting for the next test file.
     env["SSAI_PROVIDER_REST_FILE"] = os.path.join(tempfile.gettempdir(), "ssai-rest-%d-%s.json" % (os.getpid(), os.path.basename(test_file)))
+    # A throwaway data folder for every test file (2026-11-28). Without DATA_DIR the code's own folder is the data folder, so a
+    # test run inside a live install loaded that install's .env (putting back the secrets removed above), and the ledger tests
+    # wrote "Pushed ledger update" lines into its real github_reporter.log. A test that sets DATA_DIR itself still wins.
+    env["DATA_DIR"] = tempfile.mkdtemp(prefix="ssai-test-data-")
     return env
 
 
 def run_one(path, log_path):
     """Run one test file in its own process with a time limit; returns (passed, seconds, last lines of output)."""
     started = time.time()
+    env = clean_environment(log_path, path)
     try:
-        done = subprocess.run([sys.executable, path], env=clean_environment(log_path, path), capture_output=True,
-                              text=True, timeout=TIMEOUT_SECONDS)
+        done = subprocess.run([sys.executable, path], env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
         ok, tail = done.returncode == 0, (done.stdout + done.stderr).strip().splitlines()[-3:]
     except subprocess.TimeoutExpired:
         ok, tail = False, [f"timed out after {TIMEOUT_SECONDS}s"]
+    finally:
+        shutil.rmtree(env["DATA_DIR"], ignore_errors=True)
     return ok, round(time.time() - started, 1), tail
 
 

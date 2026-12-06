@@ -5,21 +5,36 @@
 .DESCRIPTION
   SwarmSentinel's agents are Linux programs, so on Windows they run inside WSL2 (Windows' built-in Linux).
   What this means for protection: the dashboard, the AI panel and the threat feeds work fully; the host sensors
-  watch the Ubuntu inside WSL2, NOT Windows itself (there is no native Windows agent yet).
+  watch the Ubuntu inside WSL2, NOT Windows itself. To watch Windows too, also install the native Windows agent on this PC
+  (deploy/install-windows-agent.ps1) and point it at this hub.
 
   What it does, in order. Nothing is changed until you drop -CheckOnly:
     1. Checks the PC (Windows version, memory, disk, virtualization, administrator rights).
     2. Installs WSL2 and Ubuntu 24.04 if they are missing, ONLY with -AllowRestart: it turns on Windows features and needs a
        restart (run the script again after it). Without -AllowRestart it stops and changes nothing.
-    3. Turns on systemd inside Ubuntu, so the services start like on a normal Ubuntu machine.
-    4. Unpacks your SwarmSentinel package inside Ubuntu and runs deploy/install.sh there.
-    5. Adds a Windows scheduled task that keeps WSL2 running, because Windows stops an idle WSL2 and the services with it.
+    3. A hub: lets the other PCs on your network reach it, so they can report to it as machines (nodes). WSL2 hides
+       its Ubuntu from the network, so this sets up the way in: "mirrored" networking on Windows 11 22H2 or newer (Ubuntu
+       uses this PC's own address), or a port forward on older Windows, plus firewall rules that allow port 5000 from your
+       local network only. -LocalOnly skips this (the dashboard then opens on this PC only).
+    4. Turns on systemd inside Ubuntu, so the services start like on a normal Ubuntu machine.
+    5. Unpacks your SwarmSentinel package inside Ubuntu and runs deploy/install.sh there.
+    6. Adds a Windows scheduled task that starts WSL2 and keeps it running, because Windows stops an idle WSL2 and the
+       services with it. It runs as YOU: WSL2's Ubuntu belongs to the account that installed it, so a task running as
+       SYSTEM (as before 2026-12) cannot see it. It starts when you sign in; -StartBeforeSignIn asks for your Windows
+       password once so it starts when the PC boots, before anyone signs in.
 
 .PARAMETER Package
   The .tar.gz made by deploy/make-release.sh on a machine that has the repository (the repository itself is private).
 
 .PARAMETER Role
   hub (default): dashboard, API and every agent.   node: host sensors only, reports to a hub (needs -HubUrl and -EnrollCode).
+
+.PARAMETER LocalOnly
+  A hub that only this PC uses: no network setup and no firewall rules, and the dashboard listens on this PC only.
+
+.PARAMETER StartBeforeSignIn
+  Start the hub when the PC boots, before anyone signs in. Windows needs your password for that (asked once, stored by
+  Windows' Task Scheduler, never by SwarmSentinel). Without it the hub starts when you sign in.
 
 .PARAMETER SkipModels
   A hub normally also downloads local AI models sized to the PC's memory (about 17 GB with 16 GB of memory or more), so the AI
@@ -33,7 +48,8 @@
   powershell -ExecutionPolicy Bypass -File deploy\install-windows.ps1 -Package C:\Users\me\Downloads\swarmsentinel-v1.tar.gz
 
 .NOTES
-  Not yet tested on a real PC: the first run on one is the test. It stops at the first thing it cannot do and says why.
+  -CheckOnly has run on a real Windows 11 PC; the full install with network setup has not yet. It stops at the first thing
+  it cannot do and says why.
 #>
 param(
     [string]$Package = "",
@@ -43,6 +59,8 @@ param(
     [string]$Distro = "Ubuntu-24.04",
     [switch]$CheckOnly,
     [switch]$SkipModels,
+    [switch]$LocalOnly,
+    [switch]$StartBeforeSignIn,
     [switch]$AllowRestart       # needed only when WSL2 is missing: installing it turns on Windows features and needs a restart
 )
 
@@ -78,6 +96,16 @@ function Test-ThisPc {
     if ($cpu.VirtualizationFirmwareEnabled -or $hypervisorRunning) { Note-Ok "virtualization is available" }
     else { Note-Problem "virtualization looks switched off in the BIOS/UEFI (WSL2 needs it; look for 'Intel VT-x' or 'SVM')" }
 
+    Test-WslPolicy
+    if ($Role -eq "hub" -and -not $LocalOnly) {
+        $mode = Get-HubNetworkMode
+        if ($mode -eq "mirrored") { Note-Ok "other PCs can reach the hub through WSL 'mirrored' networking (this PC's own address)" }
+        else { Say "  other PCs will reach the hub through a port forward (older Windows or WSL: mirrored networking needs Windows 11 22H2 and WSL 2.0.9)" }
+        $lan = Get-LanAddress
+        if ($lan) { Say "  machines will report to http://$($lan):5000 (give this PC a reserved address in your router so it never changes)" }
+        else { Note-Problem "no network connection with a gateway found: other PCs could not reach this hub" }
+    }
+
     if (Test-Administrator) { Note-Ok "running as administrator" }
     elseif ($CheckOnly) { Say "  (not administrator: fine for a check, needed for the install)" }
     else { Fail "installing needs an administrator PowerShell (right-click PowerShell, Run as administrator)" }
@@ -85,6 +113,42 @@ function Test-ThisPc {
     $gpu = (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match "NVIDIA" } | Select-Object -First 1).Name
     if ($gpu) { Say "  graphics card: $gpu (Ollama on Windows can use it, so AI answers are much faster)" }
     else { Say "  no NVIDIA graphics card found: local AI models will run on the processor and be slower" }
+}
+
+function Get-WslVersion {
+    # `wsl --version` (Store WSL) prints "WSL version: 2.3.26.0" in UTF-16; the old inbox WSL does not know --version.
+    # Windows PowerShell 5.1 turns a native program's error output into a stopping error under "Stop", so relax it here.
+    if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { return $null }
+    $ErrorActionPreference = "Continue"
+    try { $raw = ((& wsl.exe --version 2>$null) -join "`n") -replace "`0", "" } catch { return $null }
+    if ($raw -match 'WSL[^\d\r\n]*(\d+)\.(\d+)\.(\d+)') { return [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+    return $null
+}
+
+function Get-HubNetworkMode {
+    # Mirrored networking needs Windows 11 22H2 (build 22621) or newer and WSL 2.0.9 or newer. Older: a port forward.
+    if ($LocalOnly -or $Role -ne "hub") { return "none" }
+    $build = [Environment]::OSVersion.Version.Build
+    $wslVersion = Get-WslVersion
+    if ($build -ge 22621 -and $wslVersion -and $wslVersion -ge [version]"2.0.9") { return "mirrored" }
+    return "portproxy"
+}
+
+function Test-WslPolicy {
+    # An organization can turn WSL off with Intune or Group Policy (Software\Policies\WSL). Then the hub needs a Linux machine.
+    foreach ($name in @("AllowWSL")) {
+        $value = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\WSL" -Name $name -ErrorAction SilentlyContinue).$name
+        if ($null -ne $value -and $value -eq 0) {
+            Note-Problem "your organization has turned WSL off on this PC (policy $name). Run the hub on a Linux machine or VM instead; this PC can still report to it with the Windows agent (deploy/install-windows-agent.ps1)"
+        }
+    }
+}
+
+function Get-LanAddress {
+    # The address other PCs use: the IPv4 address of the network connection that has a default gateway.
+    $config = Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq "Up" } | Select-Object -First 1
+    if ($config) { return ($config.IPv4Address | Select-Object -First 1).IPAddress }
+    return $null
 }
 
 function Get-WslDistros {
@@ -120,7 +184,7 @@ function Invoke-InUbuntu([string]$command) {
 }
 
 function Enable-Systemd {
-    Say "3. Turning on systemd inside Ubuntu (so the services start like on a normal server)"
+    Say "4. Turning on systemd inside Ubuntu (so the services start like on a normal server)"
     Invoke-InUbuntu "grep -qs 'systemd *= *true' /etc/wsl.conf || printf '[boot]\nsystemd=true\n' >> /etc/wsl.conf"
     & wsl.exe --terminate $Distro      # the setting is read when Ubuntu starts
     Start-Sleep -Seconds 3
@@ -135,7 +199,7 @@ function ConvertTo-WslPath([string]$windowsPath) {
 }
 
 function Install-SwarmSentinel {
-    Say "4. Unpacking the package and running the normal installer inside Ubuntu"
+    Say "5. Unpacking the package and running the normal installer inside Ubuntu"
     if (-not (Test-Path $Package)) { Fail "package not found: $Package (make one with deploy/make-release.sh)" }
     $linuxPath = ConvertTo-WslPath (Resolve-Path $Package).Path
     Invoke-InUbuntu "id ssai >/dev/null 2>&1 || useradd -m -s /bin/bash ssai"
@@ -143,6 +207,9 @@ function Install-SwarmSentinel {
     # The package was unpacked by root, but the installer builds as the service account (ssai), which must own the folder.
     Invoke-InUbuntu "chown -R ssai:ssai /opt/ssai-src"
     $options = "--user ssai --role $Role"
+    # Inside WSL the hub listens on this PC only by default. A hub that other PCs report to must listen on all of
+    # Ubuntu's addresses; the Windows firewall rules added in step 5 limit it to your local network.
+    if ($Role -eq "hub" -and -not $LocalOnly) { $options += " --bind 0.0.0.0" }
     if ($Role -eq "node") {
         if (-not $HubUrl -or -not $EnrollCode) { Fail "a node needs -HubUrl and -EnrollCode (make a code in the hub's Settings page)" }
         $options += " --hub-url '$HubUrl' --enroll-code '$EnrollCode'"
@@ -154,15 +221,115 @@ function Install-SwarmSentinel {
     }
 }
 
+$HubPort = 5000
+$WslCreatorId = "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}"     # the Hyper-V firewall's id for WSL (Microsoft's documented value)
+$StartScript = Join-Path $env:ProgramData "SwarmSentinel\start-hub.ps1"
+
+function Set-MirroredNetworking {
+    # .wslconfig belongs to the user and applies to every WSL distro of that user. Keep a backup; change one line only.
+    $path = Join-Path $env:USERPROFILE ".wslconfig"
+    $lines = @()
+    if (Test-Path $path) {
+        Copy-Item $path "$path.before-swarmsentinel" -Force
+        $lines = @(Get-Content $path)
+    }
+    if (($lines -join "`n") -match '(?im)^\s*networkingMode\s*=\s*mirrored\s*$') { Note-Ok "WSL networking is already mirrored"; return $false }
+    $out = New-Object System.Collections.Generic.List[string]
+    $inWsl2 = $false; $done = $false
+    foreach ($line in $lines) {
+        if ($line -match '^\s*\[(.+)\]\s*$') {
+            if ($inWsl2 -and -not $done) { $out.Add("networkingMode=mirrored"); $done = $true }
+            $inWsl2 = ($Matches[1].Trim() -ieq "wsl2")
+        }
+        if ($inWsl2 -and $line -match '^\s*networkingMode\s*=') { $out.Add("networkingMode=mirrored"); $done = $true; continue }
+        $out.Add($line)
+    }
+    if (-not $done) {
+        if (-not $inWsl2) { $out.Add("[wsl2]") }
+        $out.Add("networkingMode=mirrored")
+    }
+    Set-Content -Path $path -Value $out -Encoding ascii
+    Note-Ok "WSL networking set to mirrored in $path (the old file is kept as .wslconfig.before-swarmsentinel)"
+    return $true
+}
+
+function Open-HubToNetwork {
+    Say "3. Letting the other PCs on your network reach the hub (port $HubPort, local network only)"
+    $mode = Get-HubNetworkMode
+    if ($mode -eq "mirrored") {
+        if (Set-MirroredNetworking) {
+            Say "   restarting WSL so the new networking takes effect (every WSL distro on this PC restarts)"
+            & wsl.exe --shutdown
+            Start-Sleep -Seconds 5
+        }
+        # Mirrored mode puts Ubuntu on this PC's address, behind the Hyper-V firewall: allow the one port in.
+        if (Get-Command New-NetFirewallHyperVRule -ErrorAction SilentlyContinue) {
+            if (-not (Get-NetFirewallHyperVRule -Name "SwarmSentinel-Hub" -ErrorAction SilentlyContinue)) {
+                # The form Microsoft documents (learn.microsoft.com, Hyper-V firewall): one TCP port into WSL.
+                New-NetFirewallHyperVRule -Name "SwarmSentinel-Hub" -DisplayName "SwarmSentinel hub (TCP $HubPort)" -Direction Inbound `
+                    -VMCreatorId $WslCreatorId -Protocol TCP -LocalPorts $HubPort | Out-Null
+            }
+            Note-Ok "Hyper-V firewall: port $HubPort allowed into WSL"
+        } else {
+            Note-Problem "this Windows has no Hyper-V firewall commands; if other PCs cannot connect, see deploy/README.md (Windows hub)"
+        }
+    }
+    # The Windows firewall: port 5000, from the local network only, on private and work networks (never public Wi-Fi).
+    Remove-NetFirewallRule -Name "SwarmSentinel-Hub" -ErrorAction SilentlyContinue
+    New-NetFirewallRule -Name "SwarmSentinel-Hub" -DisplayName "SwarmSentinel hub (TCP $HubPort, local network)" -Direction Inbound `
+        -Protocol TCP -LocalPort $HubPort -RemoteAddress LocalSubnet -Profile Domain,Private -Action Allow | Out-Null
+    Note-Ok "Windows firewall: port $HubPort allowed from the local network (private and domain networks only)"
+    $category = (Get-NetConnectionProfile -ErrorAction SilentlyContinue | Select-Object -First 1).NetworkCategory
+    if ("$category" -eq "Public") {
+        Note-Problem "Windows calls this network Public, so the rule does not apply here. If this is your office or home network, set it to Private: Settings > Network & internet > (your connection) > Private network"
+    }
+    if ($mode -eq "portproxy") {
+        # The older NAT networking gives Ubuntu a new address at each start, so start-hub.ps1 re-points the forward every time.
+        Set-Service iphlpsvc -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service iphlpsvc -ErrorAction SilentlyContinue
+        Note-Ok "port forward from this PC's port $HubPort into Ubuntu (renewed each time the hub starts)"
+    }
+}
+
 function Add-KeepAliveTask {
-    Say "5. Keeping WSL2 running (Windows stops an idle WSL2, and the services with it)"
-    $action  = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "-d $Distro -u root --exec /bin/sleep infinity"
-    $trigger = New-ScheduledTaskTrigger -AtStartup
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
-    Register-ScheduledTask -TaskName "SwarmSentinel keep WSL running" -Action $action -Trigger $trigger -Settings $settings `
-        -User "SYSTEM" -RunLevel Highest -Force | Out-Null
+    Say "6. Starting the hub with Windows and keeping WSL2 running (Windows stops an idle WSL2, and the services with it)"
+    $mode = Get-HubNetworkMode
+    New-Item -ItemType Directory -Force -Path (Split-Path $StartScript) | Out-Null
+    # The task runs this small script as the account that owns the Ubuntu distro: start Ubuntu, renew the port forward
+    # (older Windows only), then hold WSL open. Written each install, so an update changes it too.
+    @"
+# Written by SwarmSentinel's install-windows.ps1. Starts the hub's Ubuntu, renews the port forward, keeps WSL running.
+`$distro = '$Distro'
+`$mode = '$mode'
+& wsl.exe -d `$distro -u root --exec /bin/true
+if (`$mode -eq 'portproxy') {
+    `$ip = ((& wsl.exe -d `$distro -u root --exec hostname -I) -split '\s+' | Where-Object { `$_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1)
+    if (`$ip) {
+        & netsh.exe interface portproxy delete v4tov4 listenport=$HubPort listenaddress=0.0.0.0 | Out-Null
+        & netsh.exe interface portproxy add v4tov4 listenport=$HubPort listenaddress=0.0.0.0 connectport=$HubPort connectaddress=`$ip | Out-Null
+    }
+}
+& wsl.exe -d `$distro -u root --exec /bin/sleep infinity
+"@ | Set-Content -Path $StartScript -Encoding ascii
+
+    $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$StartScript`""
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) `
+        -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    if ($StartBeforeSignIn) {
+        $cred = Get-Credential -UserName $me -Message "Your Windows password, so the hub can start when the PC boots (Task Scheduler keeps it, not SwarmSentinel)"
+        $trigger = New-ScheduledTaskTrigger -AtStartup
+        Register-ScheduledTask -TaskName "SwarmSentinel keep WSL running" -Action $action -Trigger $trigger -Settings $settings `
+            -User $me -Password $cred.GetNetworkCredential().Password -RunLevel Highest -Force | Out-Null
+        Note-Ok "scheduled task added: starts the hub when the PC boots"
+    } else {
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+        $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
+        Register-ScheduledTask -TaskName "SwarmSentinel keep WSL running" -Action $action -Trigger $trigger -Settings $settings `
+            -Principal $principal -Force | Out-Null
+        Note-Ok "scheduled task added: starts the hub when $me signs in (-StartBeforeSignIn starts it at boot instead)"
+    }
     Start-ScheduledTask -TaskName "SwarmSentinel keep WSL running"
-    Note-Ok "scheduled task added (starts at boot)"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -195,10 +362,21 @@ if (-not $ready) {
     if (-not $AllowRestart) { exit 0 }
     Install-Wsl
 }
+# Networking first: mirrored mode restarts WSL, and the installer's own checks should see the network it will run with.
+if ($Role -eq "hub" -and -not $LocalOnly) { Open-HubToNetwork }
 Enable-Systemd
 Install-SwarmSentinel
 Add-KeepAliveTask
 
 Say ""
 Say "Done. The dashboard is at http://localhost:5000 in your Windows browser."
-Say "The report above says what protection level this PC reached. Remember: host sensors watch the Ubuntu inside WSL2, not Windows."
+if ($Role -eq "hub" -and -not $LocalOnly) {
+    $lan = Get-LanAddress
+    if ($lan) {
+        Say "Other PCs report to this hub at:  http://$($lan):5000"
+        Say "Give this PC a reserved address in your router (a DHCP reservation) so that address never changes."
+    }
+    Say "Add each Windows PC with the Windows agent: on the dashboard, Settings > Machines shows the command, with a fresh code."
+    Say "Add this PC too: the hub's own sensors watch the Ubuntu inside WSL2, not Windows."
+}
+Say "The report above says what protection level this PC reached."

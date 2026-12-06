@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -59,30 +60,73 @@ def _read_text(path: str) -> Optional[str]:
         return None
 
 
+def _head_commit(root: str) -> Optional[str]:
+    """The full commit id HEAD points at in the checkout at root, read from the files (no git needed), or None."""
+    txt = _read_text(os.path.join(root, ".git", "HEAD")) if root else None
+    if not txt:
+        return None
+    txt = txt.strip()
+    if not txt.startswith("ref:"):
+        return txt or None
+    ref = txt.split(None, 1)[1]
+    sha = _read_text(os.path.join(root, ".git", ref))
+    if sha and sha.strip():
+        return sha.strip()
+    packed = _read_text(os.path.join(root, ".git", "packed-refs")) or ""
+    for line in packed.splitlines():
+        if line.endswith(" " + ref):
+            return line.split()[0]
+    return None
+
+
+# Folders that hold data, not code. The threat ledger (github_reporter.py) commits threats/known_threats.json to the same
+# branch every hour; counting those commits made the "code version" change hourly although no code had changed, which
+# wrote a false "code version changed" lineage event every hour and made every machine in the fleet view look out of
+# date. SSAI_VERSION_IGNORE_PATHS (comma-separated) replaces the list.
+_DATA_PATHS_DEFAULT = "threats"
+_code_commit_cache: Dict[Tuple[str, str], str] = {}
+
+
+def _data_paths() -> List[str]:
+    raw = os.environ.get("SSAI_VERSION_IGNORE_PATHS")
+    raw = _DATA_PATHS_DEFAULT if raw is None else raw
+    return [p.strip().strip("/") for p in raw.split(",") if p.strip().strip("/")]
+
+
+def _last_code_commit(root: str, head: str) -> str:
+    """The newest commit at or before head that changed something other than data (see _DATA_PATHS_DEFAULT). Asks git
+    once per head and remembers the answer; without git, or if git refuses, it is head itself (the old behaviour)."""
+    paths = _data_paths()
+    if not paths:
+        return head
+    key = (root, head + "|" + ",".join(paths))
+    if key in _code_commit_cache:
+        return _code_commit_cache[key]
+    found = head
+    try:
+        # safe.directory: the agents run as root over a checkout owned by the service user, and git refuses that otherwise.
+        out = subprocess.run(["git", "-c", f"safe.directory={root}", "-C", root, "log", "-1", "--format=%H", head, "--"]
+                             + [f":(exclude){p}" for p in paths], capture_output=True, text=True, timeout=10)
+        sha = out.stdout.strip()
+        if out.returncode == 0 and len(sha) >= 12:
+            found = sha
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    _code_commit_cache[key] = found
+    return found
+
+
 def code_version() -> str:
-    """SSAI_VERSION if set (Docker builds), else the git commit of the checkout, else the VERSION file of a release
-    package, else 'unknown'."""
+    """SSAI_VERSION if set (Docker builds), else the git commit of the checkout (the last one that changed code, not only
+    ledger data), else the VERSION file of a release package, else 'unknown'."""
     v = os.environ.get("SSAI_VERSION", "").strip()
     if v:
         return v[:40]
     here = os.path.dirname(os.path.abspath(__file__))
     for root in (os.path.dirname(os.path.dirname(here)), os.environ.get("DATA_DIR", "")):
-        head = os.path.join(root, ".git", "HEAD") if root else ""
-        txt = _read_text(head) if head else None
-        if not txt:
-            continue
-        txt = txt.strip()
-        if txt.startswith("ref:"):
-            ref = txt.split(None, 1)[1]
-            sha = _read_text(os.path.join(root, ".git", ref))
-            if sha:
-                return sha.strip()[:12]
-            packed = _read_text(os.path.join(root, ".git", "packed-refs")) or ""
-            for line in packed.splitlines():
-                if line.endswith(" " + ref):
-                    return line.split()[0][:12]
-        else:
-            return txt[:12]
+        head = _head_commit(root) if root else None
+        if head:
+            return _last_code_commit(root, head)[:12]
     for root in (os.path.dirname(os.path.dirname(here)), os.environ.get("DATA_DIR", "")):
         txt = _read_text(os.path.join(root, "VERSION")) if root else None   # a release package (deploy/make-release.sh)
         if txt and txt.strip():

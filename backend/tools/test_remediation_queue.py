@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 _TMP = tempfile.mkdtemp()
 os.environ['DATA_DIR'] = _TMP
 os.environ['DATABASE_URL'] = 'sqlite:///' + os.path.join(_TMP, 'remq-test.db')
+os.environ['SSAI_API_KEY'] = ADMIN = 'remq-test-admin-key'
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
@@ -144,6 +145,41 @@ class ApproveReject(Base):
         self.assertEqual(got.status, 'rejected')
         self.assertEqual(Threat.query.get(t.id).status, 'active')
 
+    def test_dismissing_or_resolving_a_finding_withdraws_its_waiting_proposals(self):
+        """(2026-11-28) A proposal stayed approvable for three days after a person dismissed its finding; approving it
+        blocked the address and turned the dismissed finding 'blocked'."""
+        appmod.app.config['TESTING'] = True
+        c = appmod.app.test_client()
+        key = {'X-API-Key': ADMIN}
+        appmod._AUDIT_PATH = os.path.join(_TMP, 'audit.jsonl')
+        a, b = self.threat(), self.threat(url='http://198.51.100.7/x')
+        pa, pb = RQ.propose(a, malicious()), RQ.propose(b, malicious())
+        other = self.threat(url='http://198.51.100.8/x')
+        po = RQ.propose(other, malicious())
+        c.post(f'/api/threats/{a.id}/dismiss', headers=key)
+        c.put(f'/api/threats/{b.id}', json={'status': 'resolved'}, headers=key)
+        db.session.expire_all()
+        got = {r.id: (r.status, r.decided_by) for r in PendingRemediation.query.all()}
+        self.assertEqual(got[pa.id], ('rejected', 'finding dismissed by api-key'))
+        self.assertEqual(got[pb.id], ('rejected', 'finding resolved by api-key'))
+        self.assertEqual(got[po.id][0], 'pending')                           # another finding's proposal is untouched
+        with self.assertRaises(ValueError):
+            RQ.approve_proposal(pa.id, decided_by='someone', run=fake_run_ok)
+
+    def test_a_verdict_on_a_finding_a_person_already_dealt_with_proposes_nothing(self):
+        """(2026-11-28) The panel's verdict arrives minutes after the finding; a person may have dismissed it meanwhile."""
+        for status in ('dismissed', 'resolved', 'blocked'):
+            t = self.threat(url=f'http://198.51.100.{len(status)}/x')
+            t.status = status
+            db.session.commit()
+            self.assertIsNone(RQ.propose(t, malicious()), status)
+        held = self.threat(url='http://198.51.100.60/x')
+        blocker = self.threat(url='198.51.100.60')
+        blocker.status = 'blocked'
+        db.session.commit()
+        self.assertIsNone(RQ.propose(held, malicious()))                    # the address is already blocked by a person
+        self.assertEqual(PendingRemediation.query.count(), 0)
+
     def test_approve_failure_leaves_the_row_pending(self):
         t = self.threat()
         row = RQ.propose(t, malicious())
@@ -184,6 +220,27 @@ class Sweep(Base):
         self.assertEqual(result['rolled_back'], 1)
         self.assertEqual(PendingRemediation.query.get(row.id).status, 'rolled_back')
         self.assertEqual(Threat.query.get(t.id).status, 'active')
+
+    def test_an_expiring_approval_keeps_a_block_someone_else_still_holds(self):
+        """(2026-11-27) The approval's time limit ends only the approval: another finding a person blocked by hand keeps the
+        address blocked. Before, the sweep ran 'ufw delete' and lifted that person's block too."""
+        calls = []
+
+        def recording_run(cmd, **kw):
+            calls.append(cmd)
+            return fake_run_ok(cmd, **kw)
+        t = self.threat()
+        row = RQ.propose(t, malicious())
+        RQ.approve_proposal(row.id, decided_by='a', ttl_hours=1, run=fake_run_ok)
+        other = self.threat(url='203.0.113.9:443')                         # later, a person blocks it by hand as well
+        other.status = 'blocked'
+        db.session.commit()
+        PendingRemediation.query.get(row.id).expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.session.commit()
+        self.assertEqual(RQ.sweep(run=recording_run)['rolled_back'], 1)
+        self.assertFalse([c for c in calls if 'delete' in c], calls)       # no rule removed
+        self.assertEqual(PendingRemediation.query.get(row.id).status, 'rolled_back')
+        self.assertEqual(RQ.other_holds('ip', '203.0.113.9'), [f'finding {other.id} (blocked by a person)'])
 
     def test_approved_block_without_expiry_is_never_swept(self):
         t = self.threat()

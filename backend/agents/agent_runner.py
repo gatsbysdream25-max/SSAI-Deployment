@@ -24,12 +24,11 @@ import logging
 import os
 import re
 import socket
-import csv
 import hashlib
 import ipaddress
 import json
 import sys
-from collections import Counter, deque, OrderedDict
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 
 # agent_runner.py runs as a standalone script from backend/agents/, so its
@@ -51,6 +50,8 @@ import redact
 import state_store
 import lineage
 import redteam
+import outbox
+import node_status
 ssai_config.ensure_dirs()
 
 try:
@@ -214,8 +215,10 @@ def heartbeat(name, status='active', scan_count=None, threat_count=None, last_sc
         payload['provider_health'] = provider_health
     try:
         r = SESSION.post(f'{API}/agents/heartbeat', json=payload, headers=_headers(), timeout=5)
+        node_status.hub_answered(r.status_code)
         _note_auth(f'heartbeat {name}', r)
     except Exception as e:
+        node_status.hub_unreachable(e)
         _warn_api(f'heartbeat {name}', e)
 
 
@@ -276,7 +279,7 @@ def _load_allowlist():
                 entries = json.load(f)
             _allowlist_cache['entries'] = {(e['type'], e['port']) for e in entries}
             _allowlist_cache['mtime'] = mtime
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):     # TypeError: an entry that is not an object stopped the scan
             pass
     return _allowlist_cache['entries']
 
@@ -310,38 +313,138 @@ def _env_file_changed():
     return True
 
 
-_retry_queue = deque(maxlen=500)
+# Unsent findings (install test, 2026-12-04). They used to wait in a 500-item list in memory, were lost on a reboot, and
+# were only re-sent after the next NEW finding got through. Now they are saved to disk (outbox.py) and the main loop
+# below retries every 30 seconds.
+#
+# Answers that mean "try again later": the hub is restarting, overloaded, rate-limiting this machine, or briefly refusing
+# its credential (a key reload). Any other 4xx means the hub will never accept that finding, so it is dropped and logged.
+_RETRY_LATER = frozenset({401, 403, 408, 425, 429}) | frozenset(range(500, 600))
+_NOT_THIS_FINDING = frozenset({401, 403, 408, 425, 429})   # about the hub or this machine, not about one finding
+_SERVER_ERRORS_BEFORE_DROP = 5     # a finding the hub keeps failing on WHILE it accepts others is dropped (logged)
+_LAST_ACCEPT = [0.0]               # when the hub last accepted any finding from this machine (time.time())
+_FLUSH_LOCK = threading.Lock()
+
 
 def _post_threat(payload):
-    return SESSION.post(f'{API}/threats/', json=payload, headers=_headers(), timeout=5)
+    try:
+        r = SESSION.post(f'{API}/threats/', json=payload, headers=_headers(), timeout=5)
+    except Exception as e:
+        node_status.hub_unreachable(e)
+        raise
+    node_status.hub_answered(r.status_code)
+    if r.status_code < 400:
+        _LAST_ACCEPT[0] = time.time()
+    return r
 
-def _flush_retry_queue():
-    """Re-send findings that could not be delivered earlier (at most 20 per call so one call cannot stall the agent).
-    Stops at the first network failure and puts that finding back at the front so the order is kept."""
-    for _ in range(20):
-        try:
-            payload = _retry_queue.popleft()
-        except IndexError:
-            return
-        try:
-            r = _post_threat(payload)
-        except Exception:
-            _retry_queue.appendleft(payload)
-            return
-        if r.status_code >= 400:
-            _warn_api(f'threat retry (HTTP {r.status_code})', 'server rejected a queued threat; dropped')
+
+def _keep_for_later(payload, why):
+    """Save a finding the hub did not take, to send on a later try."""
+    box = outbox.box()
+    box.add(payload)
+    _warn_api(f'threat submit ({payload.get("detected_by")}; {box.count()} waiting to be sent)', why)
+
+
+def _late_note(payload, queued_at):
+    """A finding sent late says when this machine actually saw it: the hub stamps it with the time it arrives."""
+    late = dict(payload)
+    late['description'] = (f"{late.get('description') or ''} [seen at {queued_at} UTC, sent late: "
+                           'the hub could not be reached]').strip()
+    return late
+
+
+def _flush_retry_queue(max_tries=200):
+    """Send findings that could not be delivered earlier, oldest first. Called every 30 seconds by the runner's main loop
+    and after any finding that gets through. At most `max_tries` per call (the hub accepts 600 a minute from one machine).
+    Returns how many were delivered.
+
+    It stops as soon as the hub looks unavailable (no answer, two server errors in a row, rate limit, credential refused),
+    so a hub that is still down is not hammered. One finding that the hub fails on every time (a server error while it
+    accepts the others) is skipped instead of blocking everything behind it, and dropped (logged) after
+    _SERVER_ERRORS_BEFORE_DROP failures, so one bad record can never hold up the rest for ever."""
+    if not _FLUSH_LOCK.acquire(blocking=False):
+        return 0                                       # another thread is already sending them
+    sent = tries = errors_in_a_row = 0
+    try:
+        box = outbox.box()
+        skipped = set()
+        while tries < max_tries:
+            batch = [b for b in box.peek(min(50 + len(skipped), max_tries - tries + len(skipped))) if b[0] not in skipped]
+            if not batch:
+                break
+            for item_id, payload, queued_at, attempts in batch:
+                tries += 1
+                try:
+                    r = _post_threat(_late_note(payload, queued_at))
+                except Exception:                      # still unreachable: try again on the next tick
+                    return sent
+                if r.status_code in _NOT_THIS_FINDING:
+                    return sent
+                if r.status_code >= 500:
+                    errors_in_a_row += 1
+                    if errors_in_a_row >= 2:           # the hub itself is in trouble: wait for the next tick
+                        box.bump(item_id)
+                        return sent
+                    hub_works = time.time() - _LAST_ACCEPT[0] < 600     # it accepted something in the last 10 minutes
+                    if box.bump(item_id) >= _SERVER_ERRORS_BEFORE_DROP and hub_works:
+                        box.remove(item_id)
+                        _warn_api(f'threat retry (HTTP {r.status_code})',
+                                  f'the hub failed on one waiting finding {_SERVER_ERRORS_BEFORE_DROP} times while '
+                                  'accepting others; dropped it')
+                    skipped.add(item_id)
+                    if tries >= max_tries:
+                        break
+                    continue
+                errors_in_a_row = 0
+                box.remove(item_id)
+                if r.status_code >= 400:
+                    _warn_api(f'threat retry (HTTP {r.status_code})', 'the hub refused a waiting finding; dropped')
+                else:
+                    sent += 1
+                if tries >= max_tries:
+                    break
+        return sent
+    finally:
+        _FLUSH_LOCK.release()
+        if sent:
+            logging.getLogger('agent_runner').info(f'sent {sent} finding(s) that were waiting for the hub '
+                                                   f'({outbox.box().count()} still waiting)')
 
 # The dashboard and the public ledger only ever see masked addresses. The real one is stored in an admin-only field so
 # an operator can find out which device a masked address was. Set SSAI_STORE_REAL_ADDRESSES=0 to keep nothing.
 _STORE_REAL_ADDRESSES = os.environ.get('SSAI_STORE_REAL_ADDRESSES', '1').strip().lower() not in ('0', 'false', 'no', 'off')
 
 
+def _hub_outcome(r):
+    """What the hub did with a finding, read from its reply: 'new' (a row was created), 'realert' (a known finding is
+    still going and is reported again), 'repeat' (a known open finding, noted quietly) or 'suppressed' (a person already
+    resolved or dismissed it). An unreadable reply counts as 'new' so nothing is ever hidden by mistake."""
+    if r.status_code == 201:
+        return 'new'
+    try:
+        body = r.json() or {}
+    except ValueError:
+        return 'new'
+    if not isinstance(body, dict):
+        return 'new'
+    if body.get('suppressed'):
+        return 'suppressed'
+    if body.get('deduped'):
+        return 'realert' if body.get('realert') else 'repeat'
+    return 'new'
+
+
 def submit_threat(url, threat_type, severity, description, detected_by):
-    """Send one finding to the hub with LAN addresses masked (skipped if allowlisted). If the hub is unreachable the
-    finding is queued in memory and retried on a later successful submit, so a restart or network blip does not
-    lose it."""
+    """Send one finding to the hub with LAN addresses masked (skipped if allowlisted). If the hub is unreachable or
+    briefly refuses it, the finding is saved to this machine's outbox (outbox.py) and sent later, so a hub restart, a
+    network outage or a reboot of this machine does not lose it.
+
+    Returns what happened: 'new', 'realert', 'repeat', 'suppressed' (see _hub_outcome), 'allowlisted', 'failed' or
+    'queued'. Only a new finding or a re-alert is logged as a warning; a quiet repeat of something already known (for
+    example a check that runs every 2 minutes and keeps seeing the same thing) is logged at debug level, so the log
+    shows what changed instead of hundreds of identical lines a day."""
     if _is_allowlisted(threat_type, url):
-        return
+        return 'allowlisted'
     real_url = url or ''
     url = mask_private_ip(real_url)
     description = mask_private_ip(description or '')
@@ -353,17 +456,28 @@ def submit_threat(url, threat_type, severity, description, detected_by):
         payload['real_url'] = real_url
     try:
         r = _post_threat(payload)
-        if r.status_code >= 400:
-            logging.getLogger(detected_by).error(
-                f'THREAT submit failed [{r.status_code}]: {threat_type}: {url}')
-        else:
-            logging.getLogger(detected_by).warning(f'THREAT [{severity.upper()}] {threat_type}: {url}')
-            if _retry_queue:
-                _flush_retry_queue()
     except Exception as e:
-        # API unreachable (restart, network blip): keep the threat and retry on the next successful submit
-        _retry_queue.append(payload)
-        _warn_api(f'threat submit ({detected_by}; {len(_retry_queue)} queued)', e)
+        # hub unreachable (restart, network outage, wrong address): keep the finding and send it later
+        _keep_for_later(payload, e)
+        return 'queued'
+    log = logging.getLogger(detected_by)
+    if r.status_code in _RETRY_LATER:
+        _note_auth(f'threat submit {detected_by}', r)
+        _keep_for_later(payload, RuntimeError(f'hub answered HTTP {r.status_code}'))
+        return 'queued'
+    if r.status_code >= 400:
+        log.error(f'THREAT submit refused [{r.status_code}]: {threat_type}: {url}')
+        return 'failed'
+    outcome = _hub_outcome(r)
+    if outcome == 'new':
+        log.warning(f'THREAT [{severity.upper()}] {threat_type}: {url}')
+    elif outcome == 'realert':
+        log.warning(f'THREAT still active [{severity.upper()}] {threat_type}: {url}')
+    else:
+        log.debug(f'THREAT {outcome} [{severity.upper()}] {threat_type}: {url}')
+    if outbox.box().count():
+        _flush_retry_queue(max_tries=20)      # a few now; the 30-second timer sends the rest, off this agent's thread
+    return outcome
 
 
 def _rotated(agent, path):
@@ -462,9 +576,12 @@ class BaseAgent(threading.Thread):
         pass
 
     def _submit(self, *args, **kwargs):
-        """Wrapper around submit_threat that increments the found counter."""
-        submit_threat(*args, **kwargs)
-        self._found += 1
+        """Wrapper around submit_threat that counts what this agent found. A quiet repeat of a finding the hub already
+        has, or one a person already closed, is not counted again (the count used to grow by one every scan)."""
+        outcome = submit_threat(*args, **kwargs)
+        if outcome not in ('repeat', 'suppressed', 'allowlisted'):
+            self._found += 1
+        return outcome
 
     def run(self):
         """Thread entry point: register with the hub, run setup() once, then loop (heartbeat, scan(), wait) until
@@ -491,7 +608,14 @@ class NetworkScanAgent(BaseAgent):
     description = 'Periodic nmap LAN scan — detects new hosts and open ports'
     interval = 600  # 10 min
 
+    # Ports commonly used by remote-control tools and malware. This ONE list is both what nmap checks and what gets reported
+    # (install test, 2026-12-04: nmap checked 14 ports but 22, 25, 80 and 443 were never reported, only probed for nothing).
     SUSPICIOUS_PORTS = {21, 23, 445, 3389, 4444, 5900, 6667, 8080, 8443, 31337}
+
+    @classmethod
+    def port_list(cls):
+        """The nmap -p argument: exactly SUSPICIOUS_PORTS, in order."""
+        return ','.join(str(p) for p in sorted(cls.SUSPICIOUS_PORTS))
 
     def setup(self):
         """Warn early if the scan range looks like Docker's private bridge network, because nmap would then only see
@@ -518,8 +642,7 @@ class NetworkScanAgent(BaseAgent):
 # -sV: also identify the service on each port; --open: list open ports only; -T4: faster timing.
 # The 240 s limit stops a hung scan from blocking the agent (its interval is 600 s).
             result = subprocess.run(
-                ['nmap', '-sV', '--open', '-T4', '-p', '21,22,23,25,80,443,445,3389,4444,5900,6667,8080,8443,31337',
-                 SCAN_SUBNET],
+                ['nmap', '-sV', '--open', '-T4', '-p', self.port_list(), SCAN_SUBNET],
                 capture_output=True, text=True, timeout=240
             )
             lines = result.stdout
@@ -1055,6 +1178,27 @@ class PiHoleAgent(BaseAgent):
                 detected_by=self.name_id,
             )
 
+    def _block_hint(self, blocked):
+        """Explain a high blocked share so a person can act on it: the most-blocked domains, and how much of the
+        blocking comes from one device. The device is not named (descriptions can reach the public ledger). Returns ''
+        when Pi-hole cannot say."""
+        try:
+            doms = (self._get('/api/stats/top_domains?blocked=true&count=2').get('domains') or [])[:2]
+            clients = (self._get('/api/stats/top_clients?blocked=true&count=1').get('clients') or [])[:1]
+        except Exception as e:                           # the alert itself must still go out
+            self.log.debug(f'PiHole block details unavailable: {e}')
+            return ''
+        parts = []
+        names = [f"{d.get('domain')} ({int(d.get('count') or 0)})" for d in doms if d.get('domain')]
+        if names:
+            parts.append(' Most blocked: ' + ', '.join(names) + (f' of {blocked} blocked lookups.' if blocked else '.'))
+        if clients and blocked > 0:
+            share = 100.0 * int(clients[0].get('count') or 0) / blocked
+            if share >= 50:
+                parts.append(f' One device made {share:.0f}% of the blocked lookups: usually an app or smart device '
+                             'retrying a blocked ad or tracking address, but check it if the domain above is unfamiliar.')
+        return ''.join(parts)
+
     def scan(self):
         """Check Pi-hole: warn once if it is not configured; report an unusually high share of blocked queries, DNS
         lookups that match a threat feed and, if enabled, individual blocked domains."""
@@ -1079,7 +1223,8 @@ class PiHoleAgent(BaseAgent):
                     url=f'pihole://{self.PIHOLE}',
                     threat_type='dns-anomaly',
                     severity='medium',
-                    description=f'Pi-hole blocking {pct:.1f}% of DNS queries today ({total} queries) — elevated malicious domain activity',
+                    description=(f'Pi-hole blocked {pct:.1f}% of DNS lookups in the last 24 hours ({total} lookups), '
+                                 f'more than the {self.BLOCK_ALERT_PCT:g}% a normal network shows.' + self._block_hint(int(qs.get('blocked') or 0))),
                     detected_by=self.name_id,
                 )
             try:
@@ -1998,6 +2143,94 @@ class RemediationSweepAgent(BaseAgent):
                           (f", errors: {body['errors']}" if body.get('errors') else ''))
 
 
+class FleetWatchAgent(BaseAgent):
+    """Notices an enrolled machine that has stopped reporting. An agent that goes quiet is the first thing an intruder
+    would arrange (stop the service, block its traffic), and without this nobody is told: the machine just stops showing
+    findings, which looks the same as a clean machine.
+
+    Only machines expected to be on all the time are watched: by default Linux machines (servers), not Windows PCs or
+    browser extensions, which are switched off or closed every day. SSAI_SILENT_NODE_PLATFORMS lists platform name starts
+    to watch ('linux,windows'; 'all' for every machine) and SSAI_SILENT_NODE_MINUTES how long a machine may be quiet
+    (default 60). The hub's own row is not watched (it does not report to itself), nor is a revoked machine.
+
+    Each quiet spell is one finding, named after the time the machine was last heard from, so a machine that goes quiet
+    again next week raises a new finding even if the last one was resolved."""
+    name_id = 'FleetWatchAgent'
+    role = 'fleet_monitor'
+    description = 'Raises a finding when an enrolled machine stops reporting to the hub'
+    interval = 300
+
+    DEFAULT_MINUTES = 60
+    DEFAULT_PLATFORMS = 'linux'
+
+    @staticmethod
+    def _minutes():
+        try:
+            m = float(os.environ.get('SSAI_SILENT_NODE_MINUTES') or FleetWatchAgent.DEFAULT_MINUTES)
+        except ValueError:
+            return FleetWatchAgent.DEFAULT_MINUTES
+        return m if m >= 5 else FleetWatchAgent.DEFAULT_MINUTES        # under 5 minutes is a missed heartbeat, not silence
+
+    @staticmethod
+    def _watched(platform):
+        raw = (os.environ.get('SSAI_SILENT_NODE_PLATFORMS') or FleetWatchAgent.DEFAULT_PLATFORMS).lower()
+        wanted = [p.strip() for p in raw.split(',') if p.strip()]
+        plat = str(platform or '').strip().lower()
+        return 'all' in wanted or any(plat.startswith(p) for p in wanted)
+
+    def silent_nodes(self, nodes, now=None):
+        """The machines in a GET /api/nodes reply that are watched and have been quiet too long, as
+        [(node dict, last_seen datetime, quiet minutes)]."""
+        now = now or datetime.now(timezone.utc)
+        limit = self._minutes()
+        out = []
+        for n in nodes or []:
+            if not isinstance(n, dict) or n.get('credential') != 'active' or n.get('status') != 'active':
+                continue
+            if not self._watched(n.get('platform')) or not n.get('last_seen'):
+                continue
+            try:
+                seen = datetime.fromisoformat(str(n['last_seen']).replace('Z', '+00:00'))
+            except ValueError:
+                continue
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            quiet = (now - seen).total_seconds() / 60
+            if quiet >= limit:
+                out.append((n, seen, quiet))
+        return out
+
+    def scan(self):
+        """Read the machine list from the hub and report each watched machine that has been quiet too long."""
+        try:
+            r = _api_get(f'{API}/nodes', timeout=10)
+        except requests.exceptions.RequestException as e:
+            _warn_api('fleet watch', e)
+            return
+        if r.status_code != 200:
+            self.log.warning(f'fleet watch: the machine list returned HTTP {r.status_code}')
+            return
+        try:
+            nodes = r.json()
+        except ValueError:
+            self.log.warning('fleet watch: the machine list was not JSON')
+            return
+        for n, seen, quiet in self.silent_nodes(nodes if isinstance(nodes, list) else []):
+            nid = str(n.get('node_id') or '?')
+            since = seen.strftime('%Y-%m-%dT%H:%M:%SZ')
+            hours = f'{quiet / 60:.1f} hours' if quiet >= 120 else f'{quiet:.0f} minutes'
+            self._submit(
+                url=f'node://{nid}?quiet-since={since}',
+                threat_type='node-silent',
+                severity='medium',
+                description=(f"Machine '{nid}' ({n.get('platform') or 'unknown platform'}) has not reported for {hours} "
+                             f"(last heard from {since}). Its SSAI agent may have stopped, lost its network, or been switched "
+                             "off on purpose. Check the machine (on Linux, `ssai-status` there says what is wrong; on Windows, "
+                             "`ssai-agent.exe status`); if it is back or was shut down on purpose, resolve this."),
+                detected_by=self.name_id,
+            )
+
+
 # ── 10. Email quarantine ──────────────────────────────────────────────────
 _QUARANTINE_SEVERITY = {
     'high confidence phish': 'critical',
@@ -2191,17 +2424,14 @@ class HostHealthAgent(BaseAgent):
         """Write the fingerprints to disk through a temporary file and a rename, so a crash mid-write cannot leave a
         half-written baseline. The file is readable only by its owner."""
         try:
-            os.makedirs(os.path.dirname(self.BASELINE_PATH), exist_ok=True)
-            tmp = self.BASELINE_PATH + '.tmp'
-            with open(tmp, 'w') as f:
-                json.dump({'sigs': {p: list(sig) for p, sig in self._sigs.items()},
-                           'gone': sorted(self._gone),
-                           'hashes': {p: h for p, h in self._hashes.items() if h},
-                           'snaps': self._snaps,
-                           'persist': {'files': {p: [list(sig), h] for p, (sig, h) in self._p_state.items()},
-                                       'locations': sorted(self._p_locs)}}, f)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, self.BASELINE_PATH)
+            import atomic_file
+            state = {'sigs': {p: list(sig) for p, sig in self._sigs.items()},
+                     'gone': sorted(self._gone),
+                     'hashes': {p: h for p, h in self._hashes.items() if h},
+                     'snaps': self._snaps,
+                     'persist': {'files': {p: [list(sig), h] for p, (sig, h) in self._p_state.items()},
+                                 'locations': sorted(self._p_locs)}}
+            atomic_file.write_json(self.BASELINE_PATH, state, mode=0o600)
         except OSError as e:
             _warn_api('file-integrity baseline save', e)
 
@@ -2662,6 +2892,7 @@ AGENTS = [
     SwarmConsensusAgent,
     ConsensusVerifierAgent,
     RemediationSweepAgent,
+    FleetWatchAgent,
     IntelFeedAgent,
     EmailQuarantineAgent,
     RedTeamAgent,
@@ -2705,6 +2936,23 @@ def _sync_agents(by_name, running, log):
     return to_start, to_stop
 
 
+def _runner_tick(alive, total):
+    """Every 30 seconds: send any findings still waiting for the hub (on a timer, not only after the next new finding
+    gets through), then write this machine's status for `ssai-status`. Never raises: the loop must keep going."""
+    box = outbox.box()
+    try:
+        if box.count():
+            _flush_retry_queue()
+    except Exception as e:                       # noqa: BLE001
+        _warn_api('outbox retry', e)
+    try:
+        node_status.write(role=ROLE, node_id=NODE_ID, hub=API[:-4] if API.endswith('/api') else API,
+                          agents_alive=alive, agents_total=total, waiting=box.count(), dropped=box.dropped(),
+                          version=_my_version())
+    except Exception as e:                       # noqa: BLE001
+        _warn_api('status file', e)
+
+
 if __name__ == '__main__':
     log = logging.getLogger('runner')
     by_name = {c.name_id: c for c in AGENTS}
@@ -2722,6 +2970,7 @@ if __name__ == '__main__':
             _note_disabled(AgentClass, log)
 
     _env_file_changed()  # baseline mtime — startup already read .env once via EnvironmentFile
+    _runner_tick(sum(1 for t in running.values() if t.is_alive()), len(running))   # status file + waiting findings now
 
     log.info('All enabled agents running. Ctrl+C to stop.')
     try:
@@ -2730,6 +2979,7 @@ if __name__ == '__main__':
             _sync_agents(by_name, running, log)          # live on/off from the menu, no restart needed
             alive = sum(1 for t in running.values() if t.is_alive())
             log.info(f'Heartbeat: {alive}/{len(running)} agents alive')
+            _runner_tick(alive, len(running))
             swarm_agent = running.get('SwarmConsensusAgent')
             if _env_file_changed():          # on every machine: a node has no AI panel but does have a credential
                 if _load_dotenv is not None:

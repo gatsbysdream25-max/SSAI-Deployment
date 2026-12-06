@@ -103,6 +103,50 @@ class ProbesCatchBreakage(unittest.TestCase):
         self.assertEqual((r['status'], r['detail'][:13]), (RT.FAIL, 'probe crashed'))
 
 
+class ProbeLogsStayOutOfTheJournal(unittest.TestCase):
+    """2026-11-27: the fail-closed probe made the sanitizer log a real ERROR on the live hub every 6 hours."""
+    def setUp(self):
+        self.lines = []
+        test = self
+
+        class Keep(logging.Handler):
+            def emit(self, record):
+                test.lines.append(record.getMessage())
+        self.handler = Keep()
+        logging.getLogger().addHandler(self.handler)
+        self.addCleanup(logging.getLogger().removeHandler, self.handler)
+
+    def test_what_a_probe_logs_is_dropped_and_other_threads_still_log(self):
+        import threading
+
+        def noisy():
+            logging.getLogger('ssai.sanitizer').error('probe-made error')
+            t = threading.Thread(target=lambda: logging.getLogger('OtherAgent').warning('a real warning elsewhere'))
+            t.start()
+            t.join()
+            return RT.PASS, 'ok'
+        with mock.patch.object(RT, 'PROBES', [('noisy', 'test', noisy)]):
+            res = RT.run_all()
+        self.assertEqual(res[0]['status'], RT.PASS)
+        self.assertEqual(self.lines, ['a real warning elsewhere'])
+        logging.getLogger('ssai.sanitizer').error('after the run')         # the filter is gone afterwards
+        self.assertEqual(self.lines[-1], 'after the run')
+        self.assertFalse(any(f for f in self.handler.filters))
+
+    def test_the_real_fail_closed_probe_logs_nothing(self):
+        with mock.patch.object(sanitizer, '_audit', side_effect=OSError('read-only')):
+            self.assertEqual(result('cloud-gate-fails-closed')['status'], RT.PASS)
+        self.assertEqual(self.lines, [])
+
+    def test_muting_can_be_switched_off(self):
+        def noisy():
+            logging.getLogger('ssai.sanitizer').error('visible')
+            return RT.PASS, 'ok'
+        with mock.patch.object(RT, 'PROBES', [('noisy', 'test', noisy)]):
+            RT.run_all(mute_logs=False)
+        self.assertEqual(self.lines, ['visible'])
+
+
 class AuditLog(unittest.TestCase):
     def test_append_only_readable_newest_first(self):
         p = os.path.join(tempfile.mkdtemp(), 'rt.jsonl')

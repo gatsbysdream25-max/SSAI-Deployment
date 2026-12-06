@@ -71,21 +71,25 @@ def _guid_list(text, label):
 def _plan(body, hub, bot):
     """Check the submitted fields and return (hub_updates, bot_updates, notes). Raises ValueError with a plain message."""
     hub_up, bot_up, notes = {}, {}, []
-    tenant = (body.get('tenant_id') or '').strip()
+
+    def text(name):                       # a number or a list in a text field is treated as not given (it used to be a 500)
+        v = body.get(name)
+        return v.strip() if isinstance(v, str) else ''
+    tenant = text('tenant_id')
     if tenant:
         if not _GUID.match(tenant):
             raise ValueError('Tenant ID must look like 11111111-2222-3333-4444-555555555555 (Entra admin center, Overview)')
         hub_up['SSAI_COPILOT_TENANT_ID'] = tenant.lower()
         bot_up[_BOT_PREFIX + 'TENANTID'] = tenant.lower()
-    app_id = (body.get('app_id') or '').strip()
+    app_id = text('app_id')
     if app_id:
         if not _GUID.match(app_id):
             raise ValueError('Application (client) ID must look like 11111111-2222-3333-4444-555555555555')
         bot_up['MICROSOFT_APP_ID'] = app_id.lower()
         bot_up[_BOT_PREFIX + 'CLIENTID'] = app_id.lower()
-        if not (body.get('audience') or '').strip() and not hub.get('SSAI_COPILOT_AUDIENCE'):
+        if not text('audience') and not hub.get('SSAI_COPILOT_AUDIENCE'):
             hub_up['SSAI_COPILOT_AUDIENCE'] = app_id.lower()          # the usual audience is the app's own id
-    audience = (body.get('audience') or '').strip()
+    audience = text('audience')
     if audience:
         parts = [p for p in re.split(r'[,\s]+', audience) if p]
         if not parts or not all(_AUDIENCE.match(p) for p in parts):
@@ -94,7 +98,9 @@ def _plan(body, hub, bot):
     approvers = body.get('approvers')
     if isinstance(approvers, list):
         approvers = ','.join(str(a) for a in approvers)
-    if (approvers or '').strip():
+    if not isinstance(approvers, str):
+        approvers = ''
+    if approvers.strip():
         hub_up['SSAI_COPILOT_APPROVERS'] = ','.join(_guid_list(approvers, 'Approvers'))
     secret = body.get('app_secret')
     if isinstance(secret, str) and secret.strip():
@@ -102,18 +108,18 @@ def _plan(body, hub, bot):
         if len(secret) > _BOT_SECRET_MAX or any(c in secret for c in '\n\r\x00') or ' ' in secret:
             raise ValueError('The client secret looks wrong (one line, no spaces, under 256 characters). Copy the secret VALUE, not its ID')
         bot_up[_BOT_PREFIX + 'CLIENTSECRET'] = secret
-    if body.get('generate_key') or (not hub.get('SSAI_COPILOT_KEY') and (hub_up or bot_up)):
+    hub_url = text('hub_url')
+    if hub_url:
+        if not re.match(r'^https?://[A-Za-z0-9.\-\[\]:]{1,253}(?::\d{1,5})?$', hub_url):
+            raise ValueError('Hub address must look like http://192.168.1.10:5000')
+        bot_up['SSAI_HUB_URL'] = hub_url                 # before the key check below, so the bot's file gets the key too
+    if body.get('generate_key') is True or (not hub.get('SSAI_COPILOT_KEY') and (hub_up or bot_up)):
         key = secrets.token_urlsafe(32)
         hub_up['SSAI_COPILOT_KEY'] = key
         bot_up['SSAI_COPILOT_KEY'] = key
         notes.append('A new lane key was made and written to both files; the bot and the hub always share it.')
     elif hub.get('SSAI_COPILOT_KEY') and (hub_up or bot_up) and bot.get('SSAI_COPILOT_KEY') != hub['SSAI_COPILOT_KEY']:
         bot_up['SSAI_COPILOT_KEY'] = hub['SSAI_COPILOT_KEY']             # keep the two files in step
-    hub_url = (body.get('hub_url') or '').strip()
-    if hub_url:
-        if not re.match(r'^https?://[A-Za-z0-9.\-\[\]:]{1,253}(?::\d{1,5})?$', hub_url):
-            raise ValueError('Hub address must look like http://192.168.1.10:5000')
-        bot_up['SSAI_HUB_URL'] = hub_url
     return hub_up, bot_up, notes
 
 
@@ -196,9 +202,7 @@ def _clear(hub_path, bot_path):
     try:
         for path, keys in ((hub_path, _HUB_KEYS), (bot_path, _BOT_KEYS + ('SSAI_COPILOT_KEY',))):
             if os.path.exists(path):
-                with open(path, encoding='utf-8') as f:
-                    kept = [ln for ln in f.read().splitlines() if ln.split('=', 1)[0].strip() not in keys]
-                envfile._write_atomic(path, '\n'.join(kept) + ('\n' if kept else ''))
+                envfile.remove_keys(path, keys)
     except OSError as exc:
         return jsonify({'error': f'Could not write the settings file: {exc.strerror or exc}'}), 500
     for key in _HUB_KEYS:

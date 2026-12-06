@@ -19,6 +19,7 @@ from models import Node, NodeAction, db
 
 QUEUE_MINUTES = 60              # an approved action nobody fetched within this time is dropped, never run a day later
 SENT_MINUTES = 60               # an action fetched but never reported on is closed as failed
+NEVER_REPORTED = "the agent never reported a result"
 MAX_QUEUED_PER_NODE = 20
 BATCH = 5
 DEFAULT_TTL = {"block-ip": 24, "block-domain": 24, "isolate-host": 1}
@@ -82,7 +83,7 @@ def validate(action, args, ttl_hours=None, never_block_ips=frozenset(), node_id=
     if action == "kill-process":
         try:
             pid = int(args.get("pid"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):          # OverflowError: Infinity, which the JSON parser accepts
             raise ActionError("kill-process needs the process id in args.pid") from None
         image = str(args.get("image", "")).strip()
         if pid <= 4 or pid > 4194304 or isinstance(args.get("pid"), bool):
@@ -95,7 +96,9 @@ def validate(action, args, ttl_hours=None, never_block_ips=frozenset(), node_id=
     if action == "undo":
         try:
             of = int(args.get("of"))
-        except (TypeError, ValueError):
+            if not 0 < of <= 2 ** 62:                           # past SQLite's integers the lookup itself fails (a 500)
+                raise ValueError(of)
+        except (TypeError, ValueError, OverflowError):
             raise ActionError("undo needs the action id in args.of") from None
         target = NodeAction.query.filter_by(id=of, node_id=node_id).first()
         if target is None or target.action not in DEFAULT_TTL:
@@ -130,7 +133,7 @@ def _close_stale(node_id, now):
             row.status, row.finished_at, row.result = "expired", now, "not fetched in time; never ran"
     for row in NodeAction.query.filter_by(node_id=node_id, status="sent").all():
         if _utc(row.sent_at) < now - timedelta(minutes=SENT_MINUTES):
-            row.status, row.finished_at, row.result = "failed", now, "the agent never reported a result"
+            row.status, row.finished_at, row.result = "failed", now, NEVER_REPORTED
     db.session.commit()
 
 
@@ -156,9 +159,12 @@ def record_result(node, action_id, ok, detail, undone=False):
     if row is None:
         return None
     now = datetime.now(timezone.utc)
+    # A report that arrives after the action was closed as never reported (the PC was asleep or offline when it would have
+    # sent it) is still the truth: the block may be in place, and without this its Undo was refused.
+    late = row.status == "failed" and row.result == NEVER_REPORTED
     if undone and row.status == "done":
         row.status = "undone"
-    elif not undone and row.status == "sent":
+    elif not undone and (row.status == "sent" or late):
         row.status = "done" if ok else "failed"
     else:
         return None

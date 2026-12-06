@@ -24,6 +24,7 @@ import urllib.request
 
 DEFAULT_REPO = "gatsbysdream25-max/SSAI-Deployment"
 CACHE_SECONDS = 30 * 60          # GitHub allows only 60 anonymous requests an hour per address, so do not ask on every page view
+ERROR_RETRY_SECONDS = 5 * 60     # a failed check is asked again after this long
 _VALID_TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 _VALID_TOKEN = re.compile(r"^[A-Za-z0-9_\-]{20,255}$")
@@ -35,6 +36,34 @@ _cache = {"at": 0.0, "answer": None}
 
 class ReleaseError(Exception):
     """The release information could not be read or did not look right."""
+
+
+_VERSION = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+
+
+def _version_key(tag: str):
+    """A sortable key for v1.2.3 / v1.2.3-dev.4, or None when the tag is not a version number. A release sorts above its own
+    pre-releases (v0.1.12-dev < v0.1.12); build notes after '+' are ignored."""
+    m = _VERSION.match(str(tag or "").strip())
+    if not m:
+        return None
+    nums = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+    pre = m.group(4)
+    if not pre:
+        return nums, 1, ()
+    parts = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
+    return nums, 0, parts
+
+
+def is_newer(latest: str, installed: str) -> bool:
+    """Should `installed` be offered `latest`? (2026-11-29) This used to be "the tags differ", so an install NEWER than the
+    newest public release (a pre-release or a hand-delivered build) was offered the older release as an update, and the
+    update timer would have downgraded it. Version numbers are now compared; anything that is not a version number (an
+    install that does not know its version: 'unknown') is still offered the newest release."""
+    new, have = _version_key(latest), _version_key(installed)
+    if new is None or have is None:
+        return str(latest) != str(installed)
+    return new > have
 
 
 def enabled() -> bool:
@@ -91,6 +120,18 @@ def _download_urls(release: dict, use_api: bool = False) -> tuple:
     return package[key], checksum[key]
 
 
+def _signature_url(release: dict, use_api: bool = False) -> str:
+    """The address of the package's signature (<package>.sig, made by deploy/make-release.sh with the release signing key), or
+    '' when the release has none. Whether one is REQUIRED is decided by the installed copy's deploy/release-signers, not here."""
+    key = "url" if use_api else "browser_download_url"
+    assets = release.get("assets", []) or []
+    package = next((a for a in assets if a.get("name", "").startswith("swarmsentinel-") and a.get("name", "").endswith(".tar.gz")), None)
+    if not package:
+        return ""
+    sig = next((a for a in assets if a.get("name") == package["name"] + ".sig"), None)
+    return str(sig.get(key) or "") if sig else ""
+
+
 def _check_url_is_safe(url: str) -> None:
     """Downloads must come over https. A local file: address is allowed only when the tests point the check at one."""
     if url.startswith("https://"):
@@ -125,8 +166,11 @@ def fetch_latest(timeout: int = 10, root: str = "") -> dict:
     package_url, checksum_url = _download_urls(release, use_api)
     _check_url_is_safe(package_url)
     _check_url_is_safe(checksum_url)
+    signature_url = _signature_url(release, use_api)
+    if signature_url:
+        _check_url_is_safe(signature_url)
     return {"tag": tag, "notes": str(release.get("body") or "")[:2000],
-            "package_url": package_url, "checksum_url": checksum_url}
+            "package_url": package_url, "checksum_url": checksum_url, "signature_url": signature_url}
 
 
 def check(root: str, use_cache: bool = False) -> dict:
@@ -142,12 +186,13 @@ def check(root: str, use_cache: bool = False) -> dict:
         latest = fetch_latest(root=root)
     except ReleaseError as error:
         answer["error"] = str(error)
+        # A failure is remembered too, for ERROR_RETRY_SECONDS: with GitHub down or rate-limiting this address, every
+        # Settings page view asked again and waited up to 10 seconds, which also spent the 60-an-hour allowance.
+        _cache.update(at=now - CACHE_SECONDS + ERROR_RETRY_SECONDS, answer=dict(answer))
         return answer
     answer["latest"] = latest["tag"]
     answer["notes"] = latest["notes"]
-    # A different tag means a newer release: the owner only ever publishes forward, and an install that does not know its own
-    # version ('unknown') is offered the newest release too.
-    answer["update_available"] = latest["tag"] != answer["installed"]
+    answer["update_available"] = is_newer(latest["tag"], answer["installed"])
     _cache.update(at=now, answer=dict(answer))
     return answer
 
@@ -166,9 +211,11 @@ def main(argv: list) -> int:
     installed = installed_version(root)
     print(f"installed {installed}")
     print(f"latest {latest['tag']}")
-    print(f"available {'yes' if latest['tag'] != installed else 'no'}")
+    print(f"available {'yes' if is_newer(latest['tag'], installed) else 'no'}")
     print(f"package_url {latest['package_url']}")
     print(f"checksum_url {latest['checksum_url']}")
+    if latest.get("signature_url"):
+        print(f"signature_url {latest['signature_url']}")
     return 0
 
 

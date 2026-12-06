@@ -144,6 +144,34 @@ class Approve(unittest.TestCase):
         r = self.c.post(f'/api/threats/{tid}/block', json={}, headers={'X-CSRF-Token': CSRF})
         self.assertEqual(r.status_code, 502)                                        # no audit line, no block
 
+    def test_unblocking_a_finding_keeps_a_block_another_one_holds_and_ends_its_own_approval(self):
+        """(2026-11-27) The Unblock button lifts the shared rule only when nothing else holds the address, names the holder
+        when something does, and closes the finding's own approved proposal so its timer cannot lift a later block."""
+        from models import AutoAction, PendingRemediation, Threat, db
+        with self.app.app_context():
+            mine = Threat(url='http://198.51.100.20/x', type='malware-url', severity='high', status='blocked')
+            db.session.add(mine)
+            db.session.commit()
+            db.session.add(PendingRemediation(threat_id=mine.id, kind='ip', target='198.51.100.20', status='approved'))
+            auto = AutoAction(action='block-bad-ip', kind='ip', target='198.51.100.20', status='done', dry_run=False)
+            db.session.add(auto)
+            db.session.commit()
+            tid, auto_id = mine.id, auto.id
+        lifted = []
+        with mock.patch.object(remediation, 'unblock', lambda target, **kw: lifted.append(target['value']) or 'removed'):
+            r = self.c.post(f'/api/threats/{tid}/unblock', json={}, headers={'X-API-Key': ADMIN})
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            self.assertIn(f'automatic action {auto_id}', r.get_json()['detail'])
+            self.assertEqual(lifted, [])                                           # the automatic block still holds it
+            with self.app.app_context():
+                self.assertEqual(Threat.query.get(tid).status, 'active')
+                self.assertEqual(PendingRemediation.query.filter_by(threat_id=tid).one().status, 'rolled_back')
+                AutoAction.query.get(auto_id).status = 'undone'
+                Threat.query.get(tid).status = 'blocked'
+                db.session.commit()
+            self.c.post(f'/api/threats/{tid}/unblock', json={}, headers={'X-API-Key': ADMIN})
+            self.assertEqual(lifted, ['198.51.100.20'])                            # nobody else: the rule goes
+
     def test_addresses_wrapped_in_ipv6_are_still_internal(self):
         for wrapped in ('::ffff:192.168.1.5', '::ffff:10.0.0.1', '::ffff:c0a8:105'):
             target = remediation.classify_target(f'http://[{wrapped}]/')

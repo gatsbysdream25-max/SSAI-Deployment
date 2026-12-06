@@ -69,9 +69,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
+STEP="checking the options"
+say()  { STEP="$*"; printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+# A failed install used to end on one red line that was easy to miss among the rest (install test, 2026-12-04: a node
+# that could not reach its hub looked finished). Any failure now ends with a banner that cannot be missed.
+on_exit() {
+  local rc=$?
+  [ "$rc" = 0 ] && return 0
+  printf '\n\033[1;41;97m  SwarmSentinel install did NOT finish  \033[0m\n' >&2
+  printf '   Last step: %s\n' "$STEP" >&2
+  printf '   The reason is the "error:" or "warning:" line above. Fix that, then run the same command again: it is safe to repeat.\n' >&2
+  return "$rc"
+}
+trap on_exit EXIT
 # Print every state-changing command; run it unless --dry-run.
 run()  { if [ "$DRY" = 1 ]; then printf '   [dry-run] %s\n' "$*"; else "$@"; fi; }
 
@@ -141,11 +153,66 @@ set_env() {           # set KEY=value, replacing any existing line (used for the
   as_user chmod 600 "$ENV_FILE"
   rm -f "$tmp"
 }
+# ── 2a. node: can this machine reach the hub at all? (before the enrollment code is used) ──
+# Install test, 2026-12-04: two VirtualBox VMs on the default "NAT" network both had the address 10.0.2.15, so the node's
+# --hub-url pointed at ITSELF, enrollment failed with "failed to connect to port 5000", and nothing explained why.
+my_addresses() { printf ' %s 127.0.0.1 ::1 localhost %s ' "$(hostname -I 2>/dev/null || true)" "$(hostname 2>/dev/null || true)"; }
+virtualbox_hint() {
+  case "$(my_addresses) $1" in
+    *10.0.2.15*) printf '%s\n' \
+      "   VirtualBox: on the default \"NAT\" network every VM gets the address 10.0.2.15 and VMs cannot reach each other." \
+      "   Put the hub VM and this VM on a \"NAT Network\" (File > Tools > Network Manager) or a \"Bridged Adapter\"," \
+      "   restart both, and use the hub's NEW address (on the hub: hostname -I)." >&2 ;;
+  esac
+}
+check_hub_reachable() {      # check_hub_reachable [warn]: with "warn", a hub that does not answer is only a warning
+  local mode="${1:-fatal}" host port code err
+  host="$("$PY" -c 'import sys, urllib.parse as u; print(u.urlsplit(sys.argv[1]).hostname or "")' "$HUB_URL" 2>/dev/null || true)"
+  port="$("$PY" -c 'import sys, urllib.parse as u; p = u.urlsplit(sys.argv[1]); print(p.port or (443 if p.scheme == "https" else 80))' "$HUB_URL" 2>/dev/null || echo 5000)"
+  [ -n "$host" ] || die "--hub-url $HUB_URL has no address in it (example: --hub-url http://192.168.1.10:5000)"
+  case "$(my_addresses)" in
+    *" $host "*)
+      printf '\033[31merror:\033[0m the hub address %s is THIS machine, so the node would only be talking to itself.\n' "$host" >&2
+      printf '   Use the hub machine'"'"'s address instead (on the hub, run: hostname -I).\n' >&2
+      virtualbox_hint "$host"
+      exit 1 ;;
+  esac
+  command -v curl >/dev/null || die "curl is required to reach the hub (Debian/Ubuntu: sudo apt install -y curl)"
+  say "checking that the hub at $HUB_URL answers"
+  err="$(mktemp)"
+  code="$(curl -sS -m 8 -o /dev/null -w '%{http_code}' "$HUB_URL/health" 2>"$err" || true)"
+  if [ "$code" = 200 ]; then rm -f "$err"; echo "   the hub answers"; return 0; fi
+  if { [ -z "$code" ] || [ "$code" = 000 ]; } && [ "$mode" = warn ]; then
+    # Already enrolled (a repair, or a new --hub-url): the credential is kept, so carry on; findings wait on this machine.
+    warn "the hub at $HUB_URL does not answer right now ($(head -c 160 "$err" | tr -d '\n')); installing anyway. Check later with: ssai-status"
+    rm -f "$err"
+    return 0
+  fi
+  if [ -z "$code" ] || [ "$code" = 000 ]; then
+    printf '\033[31merror:\033[0m cannot reach the hub at %s (%s)\n' "$HUB_URL" "$(head -c 200 "$err" | tr -d '\n')" >&2
+    rm -f "$err"
+    printf '%s\n' "   Your enrollment code was NOT used. It still works until it expires." \
+      "   Check, in this order:" \
+      "   1. The hub is running. On the hub, run: ssai-status   (or: systemctl status swarmsentinel)" \
+      "   2. The address is right. On the hub, run: hostname -I" \
+      "   3. The hub accepts other machines. A hub installed with --standalone or inside WSL only listens to itself:" \
+      "      re-run the hub's install with --bind 0.0.0.0" \
+      "   4. The hub's firewall lets this machine in. On the hub: sudo ufw allow from <your network>/24 to any port $port" >&2
+    virtualbox_hint "$host"
+    exit 1
+  fi
+  rm -f "$err"
+  die "something answered at $HUB_URL (HTTP $code) but it is not a SwarmSentinel hub. Check the address and port (the hub's default port is 5000)"
+}
+
 if [ "$ROLE" = node ]; then
   [ -n "$HUB_URL" ] || die "--role node needs --hub-url http://HUB:5000"
   case "$HUB_URL" in http://*|https://*) ;; *) die "--hub-url must start with http:// or https://" ;; esac
   HUB_URL="${HUB_URL%/}"
   have_token="$(grep -E '^SSAI_API_KEY=ssn_' "$ENV_FILE" 2>/dev/null | head -1 || true)"
+  # Before a code is used, a hub that does not answer stops the install. An enrolled machine (a repair, or a new
+  # --hub-url) only gets a warning: it keeps its credential and must be repairable while its hub is down.
+  if [ -n "$have_token" ] && [ "$RE_ENROLL" = 0 ]; then check_hub_reachable warn; else check_hub_reachable; fi
   if [ -n "$have_token" ] && [ "$RE_ENROLL" = 0 ]; then
     say "this machine is already enrolled (credential in $ENV_FILE); pass --re-enroll with a new code to replace it"
   else
@@ -159,13 +226,25 @@ if [ "$ROLE" = node ]; then
       echo "   [dry-run] enroll with $HUB_URL using the given code"
     else
       say "enrolling with $HUB_URL"
-      body="$("$PY" -c 'import json,sys; print(json.dumps({"enrollCode": sys.argv[1], "nodeId": sys.argv[2], "hostname": sys.argv[3], "platform": "linux"}))' \
-              "$ENROLL_CODE" "${NODE_ID:-}" "$(hostname)")"
-      # The body (with the one-time code) goes to curl on stdin so it never appears in the process list.
-      resp="$(printf '%s' "$body" | curl -sS -m 20 -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary @- "$HUB_URL/api/node/register" 2>&1)" \
-        || die "cannot reach the hub at $HUB_URL ($(printf "%s" "$resp" | head -1))"
-      status="${resp##*$'\n'}"; json="${resp%$'\n'*}"
+      enroll() {        # enroll NAME: one attempt; sets status and json
+        local body resp
+        body="$("$PY" -c 'import json,sys; print(json.dumps({"enrollCode": sys.argv[1], "nodeId": sys.argv[2], "hostname": sys.argv[3], "platform": "linux"}))' \
+                "$ENROLL_CODE" "$1" "$(hostname)")"
+        # The body (with the one-time code) goes to curl on stdin so it never appears in the process list.
+        resp="$(printf '%s' "$body" | curl -sS -m 20 -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary @- "$HUB_URL/api/node/register" 2>&1)" \
+          || die "cannot reach the hub at $HUB_URL ($(printf "%s" "$resp" | head -1))"
+        status="${resp##*$'\n'}"; json="${resp%$'\n'*}"
+      }
       err() { printf '%s' "$json" | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("error",""))' 2>/dev/null || true; }
+      enroll "${NODE_ID:-}"
+      # A cloned VM keeps its computer name, so the hub refuses the second one with that name (409, and the code is NOT used).
+      # When no name was asked for, try once more with the name plus a short random ending; a chosen --node-id is kept.
+      if [ "$status" = 409 ] && [ -z "$NODE_ID" ]; then
+        taken="$(hostname)"
+        NODE_ID="$(printf '%s' "$taken" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-58)-$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+        warn "the hub already has a machine named '$taken' (a cloned VM keeps its computer name); enrolling this one as '$NODE_ID' instead. To choose the name yourself, re-run with --node-id NAME"
+        enroll "$NODE_ID"
+      fi
       case "$status" in
         200) ;;
         401) die "the hub refused the enrollment code (invalid, expired or already used); ask the admin for a new one" ;;
@@ -325,6 +404,25 @@ if [ "$SYSTEMD" = 1 ] && [ "$START" = 1 ] && [ "$DRY" = 0 ]; then
   fi
   sleep 3
   "$SYSTEMCTL" is-active --quiet ssai-agents || { warn "the agent runner is not running: journalctl -u ssai-agents -n 50"; exit 1; }
+  # A node: prove it can talk to its hub with its OWN credential, so "done" means connected, not just installed.
+  if [ "$ROLE" = node ] && command -v curl >/dev/null; then
+    say "checking that this machine can report to the hub"
+    token="$(grep -E '^SSAI_API_KEY=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+    # The credential goes to curl on stdin (-K -) so it never appears in the process list.
+    code="$(printf 'header = "X-API-Key: %s"\n' "$token" | curl -sS -m 10 -K - -o /dev/null -w '%{http_code}' -X POST "$HUB_URL/api/node/heartbeat" 2>/dev/null || true)"
+    unset token
+    case "$code" in
+      200) echo "   connected: the hub accepted this machine's credential" ;;
+      401|403) die "the hub at $HUB_URL refused this machine's credential (revoked, or enrolled on another hub). Ask the hub admin for a new code and re-run with --re-enroll --enroll-code CODE" ;;
+      *) warn "the hub did not answer (HTTP ${code:-none}). The agents are installed and keep trying; findings wait on this machine until it answers. Check with: ssai-status" ;;
+    esac
+  fi
+fi
+
+# ── 7a. `ssai-status`: what this machine is doing, in plain words (no sudo needed) ──
+if [ "$SYSTEMD" = 1 ] && [ "$DRY" = 0 ] && [ "$(id -u)" = 0 ] && [ -d /usr/local/bin ]; then
+  chmod 755 "$REPO/deploy/status.sh" 2>/dev/null || true
+  ln -sf "$REPO/deploy/status.sh" /usr/local/bin/ssai-status && echo "   added the ssai-status command"
 fi
 
 # ── 7b. hub: a menu entry and a Desktop icon that open the dashboard (only where the person has a desktop) ──
@@ -378,7 +476,9 @@ if [ "$ROLE" = hub ]; then
   command -v ufw >/dev/null && echo "                (IPv6 LAN too: sudo ufw allow from fe80::/10 to any port $PORT, and your fd00::/8 range if you use one)"
 else
   echo "   This machine reports to $HUB_URL as '${NODE_ID:-$(hostname)}'. Look for it on the hub's dashboard."
+  echo "   Hub address changed? Run this install again with the new --hub-url (no new code needed; the credential is kept)."
 fi
+command -v ssai-status >/dev/null && echo "   Check on this machine any time:  ssai-status"
 # What this machine can honestly protect, from its memory, disk, tools and AI models (backend/agents/capability.py).
 if [ "$DRY" = 0 ] && [ -x "$REPO/swarmsentinel-env/bin/python3" ]; then
   echo; say "what this machine can protect"

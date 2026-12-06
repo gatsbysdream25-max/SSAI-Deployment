@@ -110,6 +110,13 @@ class Limits(unittest.TestCase):
     def test_never_raises(self):
         for junk in (None, 12345, b'bytes', object(), '\ud800 broken surrogate'):
             self.assertIsInstance(G.scan(junk), list)
+            self.assertNotIn('scanner-error', G.scan(junk))
+
+    def test_a_scanner_failure_counts_as_a_hit_not_as_clean(self):
+        """(2026-11-29) Fail closed: evidence that breaks the scanner is treated as possibly talking to the AI."""
+        from unittest import mock
+        with mock.patch.object(G, '_variants', side_effect=RecursionError('crafted input')):
+            self.assertEqual(G.scan('ordinary text'), ['scanner-error'])
 
 
 if __name__ == '__main__':

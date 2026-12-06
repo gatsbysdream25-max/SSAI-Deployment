@@ -36,7 +36,9 @@ class Basics(unittest.TestCase):
         cases = {'203.0.113.7': ('ip', '203.0.113.7'), '203.0.113.7:8080': ('ip', '203.0.113.7'), 'http://203.0.113.8/x': ('ip', '203.0.113.8'),
                  'pihole://192.168.1.30:8081': ('ip', '192.168.1.30'), 'HTTP://Evil.Example.com/a': ('domain', 'evil.example.com'),
                  'evil.example.com:8080/x': ('domain', 'evil.example.com'), '192.168.xxx.xxx:6667': None, '': None, None: None,
-                 'not a host': None, 'nodots': None, 'http://': None}
+                 'not a host': None, 'nodots': None, 'http://': None,
+                 '[2001:db8::7]:443': ('ip', '2001:db8::7'), '[2001:db8::7]': ('ip', '2001:db8::7'),     # bracketed IPv6 (2026-11-27)
+                 '2001:db8::7': ('ip', '2001:db8::7'), 'http://[2001:db8::7]:8080/x': ('ip', '2001:db8::7'), '[oops': None}
         for raw, want in cases.items():
             self.assertEqual(I.extract_host(raw), want, raw)
 
@@ -160,6 +162,8 @@ class DeviceData(unittest.TestCase):
         self.assertNotIn('vendor', d)                                            # a random MAC has no vendor: do not guess
         self.assertEqual(I.merge_device(None, None), {})
         self.assertNotIn('mac', I.merge_device({'mac': 'garbage', 'vendor': 'V'}, None))
+        d = I.merge_device({'mac': 'ip-192.168.0.9', 'names': ['tv']}, {'mac': '4c:50:dd:00:00:02'}, oui=lambda m: 'From OUI')
+        self.assertEqual((d['mac'], d['vendor'], d['names']), ('4c:50:dd:00:00:02', 'From OUI', ['tv']))   # (2026-11-28)
 
     def test_port_check_is_limited_to_private_addresses_and_reports_open_ports(self):
         opened = {22, 8080}

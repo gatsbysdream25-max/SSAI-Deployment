@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Finding memory (fingerprints) and the re-alert rule (2026-09-23).
 Run:  swarmsentinel-env/bin/python3 backend/tools/test_findings.py"""
+import json
 import os
 import sys
 import tempfile
@@ -210,6 +211,35 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.rows()), 1)
         self.c.post(f"/api/threats/{t['id']}/reopen", headers={'X-API-Key': KEY})
         self.assertTrue(self.post().get_json()['deduped'])
+
+    def test_a_dismissed_finding_comes_back_only_when_it_is_more_severe_than_what_was_dismissed(self):
+        """(2026-11-28) A medium finding a person dismissed hid a later CRITICAL report of the same thing for good."""
+        t = self.post(severity='medium').get_json()['threat']
+        self.c.put(f"/api/threats/{t['id']}", json={'status': 'dismissed'}, headers={'X-API-Key': KEY})
+        for sev in ('low', 'medium'):
+            self.assertTrue(self.post(severity=sev).get_json().get('suppressed'), sev)       # same or milder: quiet
+        j = self.post(severity='critical').get_json()
+        self.assertTrue(j['realert'])
+        self.assertEqual((j['reason'], j['reopened_from']), ('escalated', 'dismissed'))
+        self.assertEqual((j['threat']['status'], j['threat']['severity']), ('active', 'critical'))
+        self.assertEqual(len(self.rows()), 1)                                               # the same finding, reopened
+        self.assertEqual(self.rows()[0].times_seen, 4)
+        lines = [json.loads(x) for x in open(self.appmod._AUDIT_PATH, encoding='utf-8') if x.strip()]
+        self.assertEqual([(x['action'], x['by'], x['previous_status']) for x in lines if x['action'] == 'reopen'][-1:],
+                         [('reopen', 'escalation', 'dismissed')])
+        self.c.put(f"/api/threats/{t['id']}", json={'status': 'dismissed'}, headers={'X-API-Key': KEY})
+        self.assertTrue(self.post(severity='critical').get_json().get('suppressed'))       # dismissed again as critical: quiet
+
+    def test_a_repeat_of_a_blocked_finding_is_counted_not_made_into_a_new_one(self):
+        """(2026-11-28) It used to become a NEW active finding for an address that was already blocked."""
+        t = self.post(type='malware-url', url='http://203.0.113.50/x').get_json()['threat']
+        from models import Threat
+        self.db.session.get(Threat, t['id']).status = 'blocked'
+        self.db.session.commit()
+        for sev in ('medium', 'critical'):
+            j = self.post(type='malware-url', url='http://203.0.113.50/x', severity=sev).get_json()
+            self.assertEqual(j.get('reason'), 'blocked', sev)
+        self.assertEqual([(r.status, r.times_seen) for r in self.rows()], [('blocked', 3)])  # never reopened: it holds the block
 
     def test_every_occurrence_types_are_not_merged(self):
         self.post(type='email-quarantine', url='sender@x')

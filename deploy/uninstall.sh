@@ -17,6 +17,7 @@ done
 systemctl daemon-reload
 for home in /home/*; do rm -f "$home/.local/share/applications/swarmsentinel.desktop" "$home/Desktop/SwarmSentinel.desktop"; done
 rm -f /etc/sudoers.d/ssai-* && echo "removed sudo rules"
+if [ "$(readlink /usr/local/bin/ssai-status 2>/dev/null)" = "$REPO/deploy/status.sh" ]; then rm -f /usr/local/bin/ssai-status && echo "removed the ssai-status command"; fi
 
 if [ "$PURGE" = 1 ]; then
   read -r -p "Delete the database, settings and logs in $REPO (backend/instance, .env, logs, swarmsentinel-env)? [y/N] " a

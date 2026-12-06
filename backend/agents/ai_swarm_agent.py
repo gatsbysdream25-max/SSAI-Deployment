@@ -400,7 +400,7 @@ def _instance_file(name):
 
 
 _PROVIDERS_PATH = _instance_file("ai_providers.json")
-_overrides_cache: Dict[str, object] = {"mtime": None, "data": {}}
+_overrides_cache: Dict[str, object] = {"mtime": None, "data": {}, "good": None}
 
 
 def load_provider_overrides(path: Optional[str] = None) -> Dict[str, bool]:
@@ -414,17 +414,37 @@ def load_provider_overrides(path: Optional[str] = None) -> Dict[str, bool]:
         return _overrides_cache["data"]  # type: ignore[return-value]
     data: Dict[str, bool] = {}
     try:
-        with open(path) as f:
-            doc = json.load(f)
-        for name, val in (doc.get("enabled") or {}).items():
-            if isinstance(val, bool):
-                data[str(name)] = val
+        data = _read_switches(path)
     except (OSError, ValueError, AttributeError) as exc:
-        log.warning(f"provider switches unreadable, using defaults: {exc}")
-        data = {}
+        # (2026-11-29) This used to fall back to the defaults, which quietly switched a cloud provider the operator had
+        # turned OFF back on. Keep the last choices that could be read; with none, every cloud provider counts as off.
+        last = _overrides_cache.get("good") if path == _PROVIDERS_PATH else None
+        if isinstance(last, dict):
+            data, note = dict(last), "keeping the last choices that could be read"
+        else:
+            data = {p["id"]: False for p in PROVIDER_REGISTRY if not _registry_local(p)}
+            note = "every cloud provider counts as switched off until the file is fixed or deleted"
+        log.warning(f"provider switches in {path} unreadable ({type(exc).__name__}: {exc}); {note}")
+    else:
+        if path == _PROVIDERS_PATH:
+            _overrides_cache["good"] = data
     if path == _PROVIDERS_PATH:
         _overrides_cache.update(mtime=mtime, data=data)
     return data
+
+
+def _read_switches(path: str) -> Dict[str, bool]:
+    """{provider: bool} from a switches file; raises OSError / ValueError / AttributeError when it cannot be read."""
+    with open(path) as f:
+        doc = json.load(f)
+    enabled = doc.get("enabled") or {}
+    if not isinstance(enabled, dict):
+        raise ValueError("'enabled' is not an object")
+    return {str(name): val for name, val in enabled.items() if isinstance(val, bool)}
+
+
+def _registry_local(entry: dict) -> bool:
+    return bool(entry.get("local")) or str(entry.get("id", "")).startswith("ollama")
 
 
 def provider_enabled(name: str, overrides: Optional[Dict[str, bool]] = None) -> bool:
@@ -442,17 +462,15 @@ def set_provider_enabled(name: str, enabled: bool, path: Optional[str] = None) -
     """Persist an operator on/off choice (atomic write). Takes effect on the next analysis: no restart needed."""
     path = path or _PROVIDERS_PATH
     try:
-        with open(path) as f:
-            doc = json.load(f)
-        current = {k: v for k, v in (doc.get("enabled") or {}).items() if isinstance(v, bool)}
-    except (OSError, ValueError, AttributeError):
+        current = _read_switches(path)
+    except FileNotFoundError:
         current = {}
+    except (OSError, ValueError, AttributeError) as exc:
+        # Writing now would keep only this one switch and erase every other choice in the file (2026-11-29).
+        raise ValueError(f"the provider switches file {path} cannot be read ({type(exc).__name__}); fix or delete it first") from exc
     current[name] = bool(enabled)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"enabled": current, "updated": datetime.now(timezone.utc).isoformat()}, f, indent=1)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, {"enabled": current, "updated": datetime.now(timezone.utc).isoformat()}, indent=1)
     if path == _PROVIDERS_PATH:
         _overrides_cache["mtime"] = None
 
@@ -873,10 +891,45 @@ class AiSwarmAnalyzer:
         with self._health_lock:
             self._health.setdefault(name, {'last_error': None, 'last_error_msg': None})
             self._health[name]['last_success'] = datetime.now(timezone.utc).isoformat()
+            self.__dict__.setdefault('_failing', {}).pop(name, None)          # the failing spell is over
         if provider_rest.wake(name):
             log.info(f"AI panel: {name} answered again and is back on the panel")
 
     _DEGRADED_LOG_EVERY = 300      # seconds: a provider that fails on every threat is reported once per window, not 1000 times
+
+    @staticmethod
+    def _voice_down_seconds() -> float:
+        """How long a voice may fail without one answer before a person is alerted (SSAI_VOICE_DOWN_HOURS, default 6)."""
+        try:
+            hours = float(os.environ.get("SSAI_VOICE_DOWN_HOURS") or 6)
+        except ValueError:
+            hours = 6.0
+        return max(0.25, hours if hours == hours else 6.0) * 3600       # NaN -> the default; under 15 minutes is noise
+
+    def _maybe_alert_voice_down(self, name: str, kind: str, message: str, now: float) -> None:
+        """One dashboard alert per failing spell, once a voice has failed for _voice_down_seconds() without one answer.
+        (2026-11-28) The 'ollama' voice failed on every finding for ten days: a warning in a log only root can read, and
+        every verdict quietly marked degraded. Never raises."""
+        failing = self.__dict__.setdefault('_failing', {})
+        with self._health_lock:
+            spell = failing.setdefault(name, {"since": now, "alerted": False})
+            due = not spell["alerted"] and now - spell["since"] >= self._voice_down_seconds()
+            if due:
+                spell["alerted"] = True
+        if not due:
+            return
+        try:
+            try:
+                import alerts
+            except ImportError:                                          # loaded from somewhere without backend/ on the path
+                return
+            hours = (now - spell["since"]) / 3600
+            alerts.raise_alert("ai-voice-down", f"AI voice '{name}' has not answered for {hours:.0f} hours",
+                               f"every call failed [{kind}]: {' '.join(_redact(message).split())[:220]}. Verdicts are made "
+                               f"without it (and may be marked degraded). The provider check on the Settings page says more.",
+                               level="medium")
+        except Exception as exc:                                         # noqa: BLE001 -- an alert must not break the panel
+            log.warning(f"could not raise the alert for AI voice {name}: {type(exc).__name__}: {exc}")
 
     def _record_error(self, name: str, message: str, kind: str = provider_errors.ERROR) -> None:
         """`kind` is one of the names in provider_errors.py (no_credits, bad_key, bad_model, rate_limited, timeout, ...)."""
@@ -893,6 +946,7 @@ class AiSwarmAnalyzer:
             report = last is None or now - last >= self._DEGRADED_LOG_EVERY
             if report:
                 logged[name] = now
+        self._maybe_alert_voice_down(name, kind, message, now)
         if kind in provider_rest.REST_KINDS and provider_rest.rest(name, kind, _redact(message)):
             log.warning(f"AI panel: {name} is out of credits/quota [{kind}]: resting until it answers again (checked on a schedule)")
             return

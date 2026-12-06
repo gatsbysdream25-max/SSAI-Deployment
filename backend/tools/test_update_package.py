@@ -132,6 +132,38 @@ class ReleaseCheck(unittest.TestCase):
         self.assertTrue(answer['update_available'])
         self.assertEqual((answer['installed'], answer['latest']), ('v1', 'v2'))
 
+    def test_an_install_newer_than_the_published_release_is_never_offered_a_downgrade(self):
+        """(2026-11-29) 'Update available' used to mean 'the tags differ': a hand-delivered or pre-release build was offered
+        the older public release, and the update timer would have rolled it back."""
+        newer = release_check.is_newer
+        self.assertFalse(newer('v0.1.11', 'v0.1.12-dev.2c357819'))
+        self.assertTrue(newer('v0.1.12', 'v0.1.12-dev.2c357819'))      # the real release replaces its own pre-release
+        self.assertTrue(newer('v0.1.13', 'v0.1.12'))
+        self.assertFalse(newer('v0.1.12', 'v0.1.12'))
+        self.assertFalse(newer('v0.1.9', 'v0.1.10'))                   # numbers, not text: 9 < 10
+        self.assertTrue(newer('v0.2', 'v0.1.99'))
+        self.assertFalse(newer('v0.1.12+build7', 'v0.1.12'))
+        self.assertTrue(newer('v0.1.12-rc.2', 'v0.1.12-rc.1'))
+        self.assertTrue(newer('v0.1.12', 'unknown'))                   # an install that does not know its version: offered
+        self.assertTrue(newer('v2', 'v1'))                             # not version numbers: different still means offered
+
+    def test_a_failed_check_is_remembered_for_a_few_minutes_not_asked_on_every_page_view(self):
+        """(2026-11-28) With GitHub unreachable, each Settings view waited for it again."""
+        release_check._cache.update(at=0.0, answer=None)
+        self.addCleanup(release_check._cache.update, at=0.0, answer=None)
+        with tempfile.TemporaryDirectory() as work:
+            _, _, api = make_package(work, 'v2')
+            write(os.path.join(work, 'VERSION'), 'v1 (abc)\n')
+            try:
+                os.environ['SSAI_UPDATE_API'] = 'file://' + os.path.join(work, 'missing.json')
+                self.assertTrue(release_check.check(work, use_cache=True)['error'])
+                os.environ['SSAI_UPDATE_API'] = api                                    # GitHub is back
+                self.assertTrue(release_check.check(work, use_cache=True)['error'])     # still the remembered failure
+                release_check._cache['at'] -= release_check.ERROR_RETRY_SECONDS + 1     # five minutes later
+                self.assertEqual(release_check.check(work, use_cache=True)['latest'], 'v2')
+            finally:
+                os.environ.pop('SSAI_UPDATE_API', None)
+
 
 @unittest.skipUnless(CAN_RUN, 'needs bash, curl, tar and sha256sum on Linux')
 class PackageUpdate(unittest.TestCase):
@@ -245,6 +277,113 @@ class PackageUpdate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(read(self.root, 'VERSION').split()[0], 'v2')
         self.assertTrue(os.path.exists(os.path.join(self.root, 'deploy/update-package.sh')))
+
+
+CAN_SIGN = CAN_RUN and bool(shutil.which('ssh-keygen'))
+
+
+def new_key(workdir, name):
+    """A throwaway ed25519 key pair for the test (no passphrase). Returns (private key path, allowed-signers line)."""
+    path = os.path.join(workdir, name)
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', path], check=True, capture_output=True)
+    with open(path + '.pub', encoding='utf-8') as handle:
+        public = handle.read().split()
+    return path, f'ssai-release namespaces="ssai-release" {public[0]} {public[1]}\n'
+
+
+def sign_release(workdir, package, key, api):
+    """Sign the package like deploy/make-release.sh does and attach the .sig to the fake release."""
+    subprocess.run(['ssh-keygen', '-Y', 'sign', '-f', key, '-n', 'ssai-release', package], check=True, capture_output=True)
+    latest = api[len('file://'):]
+    with open(latest, encoding='utf-8') as handle:
+        release = json.load(handle)
+    release['assets'].append({'name': os.path.basename(package) + '.sig', 'browser_download_url': 'file://' + package + '.sig'})
+    write(latest, json.dumps(release))
+
+
+@unittest.skipUnless(CAN_SIGN, 'needs bash, curl, tar, sha256sum and ssh-keygen on Linux')
+class SignedReleases(unittest.TestCase):
+    """2026-11-27: the checksum only proves the download matches what was published. Once the install lists a release key,
+    the package must also be signed with it, so a taken-over release page cannot ship code."""
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.root = os.path.join(self.work, 'install')
+        make_install(self.root)
+        self.key, self.line = new_key(self.work, 'owner')
+
+    def tearDown(self):
+        shutil.rmtree(self.work, ignore_errors=True)
+
+    def trust(self, line):
+        write(os.path.join(self.root, 'deploy/release-signers'), '# the owner key\n' + line)
+
+    def refused(self, result, words):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(words, result.stderr)
+        self.assertEqual(read(self.root, 'VERSION').split()[0], 'v1')
+        self.assertFalse(os.path.exists(os.path.join(self.root, 'brand_new.txt')))
+
+    def test_without_a_listed_key_the_checksum_is_enough_as_before(self):
+        write(os.path.join(self.root, 'deploy/release-signers'), '# no key yet\n\n')
+        _, _, api = make_package(self.work, 'v2')
+        result = run_updater(self.root, api)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('checked by checksum only', result.stdout)
+
+    def test_a_package_signed_with_the_listed_key_is_installed(self):
+        self.trust(self.line)
+        package, _, api = make_package(self.work, 'v2')
+        sign_release(self.work, package, self.key, api)
+        result = run_updater(self.root, api)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('signature valid', result.stdout)
+        self.assertEqual(read(self.root, 'VERSION').split()[0], 'v2')
+
+    def test_an_unsigned_package_is_refused(self):
+        self.trust(self.line)
+        _, _, api = make_package(self.work, 'v2')
+        self.refused(run_updater(self.root, api), 'no signature attached')
+
+    def test_a_package_signed_with_another_key_is_refused(self):
+        self.trust(self.line)
+        other, _ = new_key(self.work, 'intruder')
+        package, _, api = make_package(self.work, 'v2')
+        sign_release(self.work, package, other, api)
+        self.refused(run_updater(self.root, api), 'signature is not valid')
+
+    def test_a_package_changed_after_signing_is_refused_even_with_a_fresh_checksum(self):
+        self.trust(self.line)
+        package, checksum, api = make_package(self.work, 'v2')
+        sign_release(self.work, package, self.key, api)
+        with open(package, 'ab') as handle:
+            handle.write(b'\0' * 1024)                    # gzip ignores trailing zeros, so it still unpacks
+        with open(package, 'rb') as handle:
+            write(checksum, f'{hashlib.sha256(handle.read()).hexdigest()}  {os.path.basename(package)}\n')
+        self.refused(run_updater(self.root, api), 'signature is not valid')
+
+    def test_the_downloaded_package_cannot_change_which_key_is_trusted(self):
+        self.trust(self.line)
+        other, other_line = new_key(self.work, 'intruder')
+        package, _, api = make_package(self.work, 'v2')
+        # The intruder's package lists the intruder's key; the install still checks against ITS OWN list.
+        stage = os.path.join(self.work, 'stage-v2', 'SwarmSentinel')
+        write(os.path.join(stage, 'deploy/release-signers'), other_line)
+        with tarfile.open(package, 'w:gz') as archive:
+            archive.add(stage, arcname='SwarmSentinel')
+        with open(package, 'rb') as handle:
+            write(package + '.sha256', f'{hashlib.sha256(handle.read()).hexdigest()}  {os.path.basename(package)}\n')
+        sign_release(self.work, package, other, api)
+        self.refused(run_updater(self.root, api), 'signature is not valid')
+
+    def test_the_release_check_reports_the_signature_address(self):
+        package, _, api = make_package(self.work, 'v2')
+        sign_release(self.work, package, self.key, api)
+        os.environ['SSAI_UPDATE_API'] = api
+        try:
+            latest = release_check.fetch_latest(root=self.root)
+        finally:
+            del os.environ['SSAI_UPDATE_API']
+        self.assertEqual(latest['signature_url'], 'file://' + package + '.sig')
 
 
 if __name__ == '__main__':

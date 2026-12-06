@@ -61,6 +61,7 @@ class HubClient:
         self.settings = settings
         self.transport = transport
         self.waiting = deque(maxlen=500)              # findings that could not be delivered yet
+        self.reports_waiting = deque(maxlen=200)      # action results the hub has not taken yet: (action id, payload)
         self.credential_rejected = False
         self.hostname = platform.node()
 
@@ -89,16 +90,37 @@ class HubClient:
         return status
 
     def fetch_actions(self):
-        """Ask the hub for actions a person approved for this PC. Returns a list (empty when none or the hub is unreachable)."""
+        """Ask the hub for actions a person approved for this PC. Returns a list (empty when none or the hub is unreachable).
+        Results the hub missed earlier are sent first."""
+        self.resend_reports()
         status, reply = self._send("/node/actions/poll", {})
         actions = reply.get("actions") if status == 200 else None
         return actions if isinstance(actions, list) else []
 
     def report_action(self, action_id, ok, detail, undone=False):
-        """Tell the hub how an action went. True when the hub took the report."""
-        status, _ = self._send(f"/node/actions/{int(action_id)}/result",
-                               {"ok": bool(ok), "detail": str(detail)[:400], "undone": bool(undone)})
+        """Tell the hub how an action went. True when the hub took the report. A hub that did not answer (or was busy) gets
+        it again before the next poll: the report used to be lost, so the dashboard showed a block that was in place as
+        failed, and refused its Undo."""
+        payload = {"ok": bool(ok), "detail": str(detail)[:400], "undone": bool(undone)}
+        status = self._deliver_report(int(action_id), payload)
+        if status is None:
+            self.reports_waiting.append((int(action_id), payload))
+            return False
         return status == 200
+
+    def _deliver_report(self, action_id, payload):
+        """The hub's status code, or None when it did not take the report and should get it again (no answer, busy, or a
+        server error). A 404 is final: the hub has no such action in a state that can take a report."""
+        status, _ = self._send(f"/node/actions/{action_id}/result", payload)
+        return None if status == 0 or status == 429 or status >= 500 else status
+
+    def resend_reports(self):
+        """Send waiting action results again, oldest first; stop at the first one the hub still does not take."""
+        while self.reports_waiting:
+            action_id, payload = self.reports_waiting[0]
+            if self._deliver_report(action_id, payload) is None:
+                return
+            self.reports_waiting.popleft()
 
     def send_finding(self, finding, detected_by):
         """Send one finding with private addresses masked. The real address goes in an admin-only field, as on Linux.

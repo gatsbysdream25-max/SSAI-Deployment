@@ -85,7 +85,9 @@ def check_provider(pid: str, e: dict) -> dict:
         return _row(pid, e, status=ERROR, detail=f"unknown kind {e['kind']!r}")
     if e["kind"] == "ollama":
         if getattr(p, "available", False):
-            return _row(pid, e, status=OK, detail=f"server answers, model pulled ({getattr(p, 'base_url', '')}); not test-generated, to spare the CPU")
+            used = getattr(p, "model", "") or ""            # the name actually sent, which can differ from the config's
+            return _row(pid, e, status=OK, detail=f"server answers, model {used} pulled ({getattr(p, 'base_url', '')}); "
+                                                  "not test-generated, to spare the CPU")
         problem = getattr(p, "problem", "") or "no Ollama server found"
         missing = "not installed" in problem
         return _row(pid, e, status=(BAD_MODEL if missing else UNREACHABLE), detail=problem,
@@ -145,11 +147,8 @@ def state_path() -> str:
 
 def save(rows: List[dict]) -> None:
     path = state_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"checked": datetime.now(timezone.utc).isoformat(), "providers": rows}, f, indent=1)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, {"checked": datetime.now(timezone.utc).isoformat(), "providers": rows}, indent=1)
 
 
 def load_last() -> dict:

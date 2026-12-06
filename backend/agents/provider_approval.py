@@ -29,13 +29,24 @@ def instance_path() -> str:
         return os.path.join(os.path.dirname(_HERE), "instance", "provider_approvals.json")
 
 
+UNREADABLE = "settings-unreadable"
+
+
 def _read(path: str) -> dict:
+    return _read_checked(path)[0]
+
+
+def _read_checked(path: str):
+    """(document, damaged). A missing file is not damaged (no overrides is normal); one that exists but cannot be read or
+    is not a JSON object is."""
     try:
         with open(path) as f:
             doc = json.load(f)
-        return doc if isinstance(doc, dict) else {}
+    except FileNotFoundError:
+        return {}, False
     except (OSError, ValueError):
-        return {}
+        return {}, True
+    return (doc, False) if isinstance(doc, dict) else ({}, True)
 
 
 def _mtime(path: str) -> Optional[float]:
@@ -56,10 +67,20 @@ def load(default_path: Optional[str] = None, override_path: Optional[str] = None
     if _cache["key"] == key:
         return _cache["data"]  # type: ignore[return-value]
     out: Dict[str, dict] = {}
-    for pid, e in (_read(dp).get("providers") or {}).items():
+    shipped, shipped_bad = _read_checked(dp)
+    local, local_bad = _read_checked(op)
+    damaged = [p for p, bad in ((dp, shipped_bad), (op, local_bad)) if bad]
+    if damaged:
+        # (2026-11-29) This file is edited by hand, so a stray comma is likely. It used to be read as "no overrides", which
+        # silently undid every provider a person had REJECTED. Now every cloud provider sits out until it is fixed.
+        import logging
+        logging.getLogger("provider_approval").warning(
+            f"third-party AI approvals cannot be read ({', '.join(damaged)}); no cloud AI provider may vote until the file "
+            "is fixed (local models still judge)")
+    for pid, e in (shipped.get("providers") or {}).items():
         if isinstance(e, dict):
             out[pid] = dict(e, checklist=dict(e.get("checklist") or {}))
-    for pid, e in (_read(op).get("providers") or {}).items():
+    for pid, e in (local.get("providers") or {}).items():
         if not isinstance(e, dict):
             continue
         cur = out.setdefault(pid, {"checklist": {}})
@@ -68,8 +89,16 @@ def load(default_path: Optional[str] = None, override_path: Optional[str] = None
                 cur["checklist"].update(v)
             else:
                 cur[k] = v
-    _cache.update(key=key, data=out)
+    _cache.update(key=key, data=out, damaged=damaged)
     return out
+
+
+def damaged(entries: Optional[Dict[str, dict]] = None) -> List[str]:
+    """The approval files that exist but cannot be read (only for the files load() reads; [] when entries are passed in)."""
+    if entries is not None:
+        return []
+    load()
+    return list(_cache.get("damaged") or [])
 
 
 def base_id(pid: str, entries: Optional[Dict[str, dict]] = None) -> str:
@@ -84,6 +113,8 @@ def base_id(pid: str, entries: Optional[Dict[str, dict]] = None) -> str:
 def status(pid: str, entries: Optional[Dict[str, dict]] = None) -> str:
     """Say where an AI provider stands: 'unlisted' if unknown, otherwise its status (pending, approved ...). An approval
     with missing items counts as pending."""
+    if damaged(entries):
+        return UNREADABLE
     entries = load() if entries is None else entries
     e = entries.get(base_id(pid, entries))
     if not e:
@@ -118,19 +149,21 @@ def enforced() -> bool:
 def cloud_allowed(pid: str, entries: Optional[Dict[str, dict]] = None) -> bool:
     """A cloud provider may vote unless enforcement is on and it is not approved. Rejected is always out."""
     st = status(pid, entries)
-    if st == "rejected":
+    if st in ("rejected", UNREADABLE):
         return False
     return st == "approved" or not enforced()
 
 
 def summary(entries: Optional[Dict[str, dict]] = None) -> List[dict]:
     """For the status API / dashboard: one row per provider."""
+    unreadable = bool(damaged(entries))
     entries = load() if entries is None else entries
     items = checklist_items()
     rows = []
     for pid, e in sorted(entries.items()):
         cl = e.get("checklist") or {}
-        rows.append({"id": pid, "name": e.get("name", pid), "kind": e.get("kind"), "status": status(pid, entries),
+        rows.append({"id": pid, "name": e.get("name", pid), "kind": e.get("kind"),
+                     "status": UNREADABLE if unreadable else status(pid, entries),
                      "reviewed": e.get("reviewed"), "record": e.get("record"),
                      "checklist_done": sum(1 for k in items if cl.get(k) is True), "checklist_total": len(items)})
     return rows

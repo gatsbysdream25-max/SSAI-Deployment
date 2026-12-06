@@ -56,11 +56,8 @@ def engaged(path: Optional[str] = None) -> bool:
 
 def _write(state: dict, path: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, state, mode=0o600, indent=2)
 
 
 def engage(who: str, reason: str, audit_path: str, path: Optional[str] = None) -> dict:

@@ -13,7 +13,8 @@ reported again once its severity's interval has passed:
 
 A re-alert (a) moves the finding back to the top of the list and (b) says so: "Still active: first seen 3 hours ago,
 alerted 12 times". A finding that gets MORE severe is reported at once. What an operator dismissed or resolved
-stays quiet (Reopen brings it back). Intervals can be changed with SSAI_REALERT_MINUTES='{"critical": 10}'.
+stays quiet (Reopen brings it back), unless it comes back MORE severe than when the person decided: then it is active and
+reported again. A repeat of a finding a person blocked is only counted. Intervals can be changed with SSAI_REALERT_MINUTES='{"critical": 10}'.
 """
 from __future__ import annotations
 
@@ -76,11 +77,31 @@ def sighted(threat, now: datetime) -> None:
     threat.times_seen = (threat.times_seen or 1) + 1
 
 
+def more_severe(new_severity, old_severity) -> bool:
+    """True when `new_severity` ranks above `old_severity` (unknown names rank lowest)."""
+    return _RANK.get(str(new_severity or '').lower(), 0) > _RANK.get(str(old_severity or '').lower(), 0)
+
+
+def reopen_escalated(threat, new_severity, now: datetime) -> bool:
+    """A repeat of a DISMISSED or RESOLVED finding. It stays quiet (only counted) unless it is now MORE severe than when the
+    person decided: then it is active again at the new severity and reported, because the decision was made about something
+    milder (a low 'port open' dismissed months ago must not hide a critical report about the same port). Returns True when
+    it was reopened. A 'blocked' finding is never reopened here: that status is what keeps its block in place."""
+    sighted(threat, now)
+    if threat.status not in ('dismissed', 'resolved') or not more_severe(new_severity, threat.severity):
+        return False
+    threat.status = 'active'
+    threat.severity = str(new_severity).lower()
+    threat.timestamp = threat.last_reported = now
+    threat.times_reported = (threat.times_reported or 1) + 1
+    return True
+
+
 def observe(threat, new_severity, now: datetime) -> dict:
     """A repeat sighting of an ACTIVE finding. Updates the memory and says whether to report it again.
     Returns {'realert': bool, 'reason': 'escalated'|'interval'|'quiet'}."""
     sighted(threat, now)
-    escalated = _RANK.get(str(new_severity or '').lower(), 0) > _RANK.get(str(threat.severity or '').lower(), 0)
+    escalated = more_severe(new_severity, threat.severity)
     if escalated:
         threat.severity = str(new_severity).lower()
     last = utc(threat.last_reported) or utc(threat.timestamp) or now

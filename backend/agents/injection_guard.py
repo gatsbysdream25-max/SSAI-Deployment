@@ -218,8 +218,14 @@ def scan(text: str) -> List[str]:
         if disguised:
             found.append("obfuscated-text")
         return found
-    except Exception:                                                   # noqa: BLE001 -- a scanner bug must not stop judging
-        return []
+    except Exception as exc:                                            # noqa: BLE001 -- a scanner bug must not stop judging
+        # (2026-11-29) Fail CLOSED. This used to return [] ("nothing suspicious"), so text built to trip a scanner bug would
+        # also skip every rule the scan exists for. A hit still lets the finding be judged: by local models, with a person
+        # deciding, never proposed for blocking.
+        import logging
+        logging.getLogger("injection_guard").warning(f"injection scan failed ({type(exc).__name__}: {exc}); "
+                                                     "treating the evidence as possibly addressed to the AI")
+        return ["scanner-error"]
 
 
 def fence_safe(text: str) -> str:

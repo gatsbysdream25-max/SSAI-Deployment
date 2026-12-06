@@ -7,10 +7,10 @@ into findings on its normal poll.
 import hashlib
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify
 
 import auth as _auth
-from request_helpers import _clean_str
+from request_helpers import _clean_str, json_object
 
 quarantine_bp = Blueprint("quarantine", __name__)
 
@@ -27,7 +27,7 @@ def import_quarantine():
     EmailQuarantineAgent reads. Replies with how many were new."""
     if not _auth.is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     items = data.get('items')
     if not isinstance(items, list) or not items:
         return jsonify({'error': 'items must be a non-empty array'}), 400

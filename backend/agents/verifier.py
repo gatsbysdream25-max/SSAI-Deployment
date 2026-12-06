@@ -15,24 +15,29 @@ verdict, it adds a record next to it; a person still decides every block.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, Iterable, List, Optional
 
 THREAT_SIDE = {"malicious", "suspicious"}
 
 # model-name fragment -> maker. The MODEL decides, not the host: Groq and OpenRouter serve many makers' models.
+# (2026-11-29) Patterns, not plain substrings: "phi" used to match inside "dolphin" (so dolphin-mistral counted as Microsoft,
+# a "different maker" from the Mistral it is built on) and "o1"/"o3" anywhere in a name meant OpenAI. Short names now have
+# to start a word, the way action_risk._FAMILIES already reads them.
 _FAMILIES = (
-    (("gpt-oss", "gpt-", "openai", "o1", "o3"), "openai"),
-    (("gemini", "gemma", "google"), "google"),
-    (("claude", "anthropic"), "anthropic"),
-    (("llama", "hermes", "foundation-sec", "meta-"), "meta"),
-    (("qwen", "alibaba"), "alibaba"),
-    (("phi", "microsoft"), "microsoft"),
-    (("mistral", "mixtral", "codestral"), "mistral"),
-    (("deepseek",), "deepseek"),
-    (("kimi", "moonshot"), "moonshot"),
-    (("grok", "xai"), "xai"),
-    (("granite",), "ibm"),
+    (r"gpt-|openai|chatgpt|\bo[134]\b|\bo[134]-mini", "openai"),
+    (r"gemini|gemma|google", "google"),
+    (r"claude|anthropic", "anthropic"),
+    (r"llama|hermes|foundation-sec|\bmeta\b|meta-", "meta"),
+    (r"qwen|alibaba", "alibaba"),
+    (r"\bphi|microsoft", "microsoft"),
+    (r"mistral|mixtral|codestral|ministral", "mistral"),
+    (r"deepseek", "deepseek"),
+    (r"kimi|moonshot", "moonshot"),
+    (r"grok|\bxai\b|x-ai", "xai"),
+    (r"granite", "ibm"),
 )
+_FAMILY_RX = tuple((re.compile(rx), family) for rx, family in _FAMILIES)
 
 
 def family_of(provider_or_name, model: Optional[str] = None) -> str:
@@ -41,8 +46,8 @@ def family_of(provider_or_name, model: Optional[str] = None) -> str:
     if model is None and not isinstance(provider_or_name, str):
         model = getattr(provider_or_name, "model", "")
     for text in (str(model or "").lower(), str(name or "").lower()):
-        for fragments, family in _FAMILIES:
-            if any(f in text for f in fragments):
+        for rx, family in _FAMILY_RX:
+            if rx.search(text):
                 return family
     return str(name or "unknown").lower()
 

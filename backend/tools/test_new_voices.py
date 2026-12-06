@@ -51,6 +51,26 @@ class Caps(unittest.TestCase):
         now[0] = datetime.fromisoformat('2026-11-01T00:01:00+00:00')
         self.assertTrue(u.check('kimi', ENTRY)[0])
 
+    def test_the_caps_still_hold_when_the_state_store_cannot_be_written(self):
+        """(2026-11-29) A broken store answers 'nothing remembered'; that used to mean no cap at all on a paid voice."""
+        class Broken:
+            def get(self, agent, key, default=None):
+                return default                       # what StateStore does when its file cannot be read
+            def put(self, agent, key, value):
+                return False                         # ... or written
+        now = [datetime.fromisoformat('2026-10-21T12:00:00+00:00')]
+        u = usage_caps.Usage(Broken(), clock=lambda: now[0])
+        for _ in range(3):
+            self.assertTrue(u.check('kimi', ENTRY)[0])
+            u.count_request('kimi')
+        self.assertFalse(u.check('kimi', ENTRY)[0])
+        self.assertEqual(u.snapshot('kimi', ENTRY)['requests_today'], 3)
+        now[0] = datetime.fromisoformat('2026-10-22T00:01:00+00:00')
+        self.assertTrue(u.check('kimi', ENTRY)[0])                           # a new day starts over
+        u.add_cost('kimi', ENTRY, prompt_chars=4000, answer_chars=0)
+        self.assertFalse(u.check('kimi', ENTRY)[0])                          # the monthly spend cap too
+        self.assertNotIn('2026-10-21:kimi:requests', u._mem)                  # and the next write forgot yesterday
+
     def test_a_voice_with_no_caps_is_never_stopped_and_voices_count_separately(self):
         u, _ = usage()
         for _ in range(50):
@@ -115,6 +135,31 @@ class Settings(unittest.TestCase):
         e = model_config._clean('x', raw)
         for k in ('daily_request_cap', 'monthly_spend_cap_usd', 'price_in_per_mtok', 'allowed_deployments'):
             self.assertNotIn(k, e)
+
+    def test_a_typo_in_the_installation_override_keeps_its_caps(self):
+        """(2026-11-29) The override is re-read while the agents run; a typo used to drop every cap it set."""
+        import json
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        op = os.path.join(d, 'ai_models.json')
+        with open(op, 'w') as f:
+            json.dump({'providers': {'groq': {'daily_request_cap': 7}}}, f)
+        saved = dict(model_config._cache)
+        try:
+            with mock.patch.object(model_config, 'instance_path', return_value=op):
+                model_config._cache.update(stamp=None, good_override=None)
+                self.assertEqual(model_config.load()['groq'].get('daily_request_cap'), 7)
+                with open(op, 'w') as f:
+                    f.write('{"providers": {"groq": {"daily_request_cap": 7,}}}')
+                os.utime(op, (9, 9))
+                self.assertEqual(model_config.load()['groq'].get('daily_request_cap'), 7)       # kept
+                os.remove(op)
+                shipped = model_config.load(model_config.DEFAULT_PATH, op)['groq'].get('daily_request_cap')
+                self.assertNotEqual(shipped, 7)
+                self.assertEqual(model_config.load()['groq'].get('daily_request_cap'), shipped)  # deleted on purpose: shipped value
+        finally:
+            model_config._cache.clear()
+            model_config._cache.update(saved)
 
 
 class Vault(unittest.TestCase):

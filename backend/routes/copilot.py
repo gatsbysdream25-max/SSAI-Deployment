@@ -35,6 +35,7 @@ import remediation_queue
 import sanitizer
 from auth import is_admin
 from models import PendingRemediation, Threat
+from request_helpers import bounded as _bounded
 
 copilot_bp = Blueprint("copilot", __name__)
 _DESTINATION = "microsoft-copilot"      # provider id in config/provider_approvals.json; recorded in the cloud audit log
@@ -46,14 +47,6 @@ MIN_KEY_LEN = 16
 MAX_SINCE = timedelta(days=7)                      # a cursor older than this is clamped: alerts are not a history dump
 
 
-def _authorized() -> bool:
-    if is_admin():
-        return True
-    key = os.environ.get("SSAI_COPILOT_KEY", "")
-    given = request.headers.get("X-Copilot-Key", "")
-    return len(key) >= MIN_KEY_LEN and hmac.compare_digest(given.encode(), key.encode())
-
-
 def _lane_key_given() -> bool:
     """The Copilot lane key itself (the admin key does not count here)."""
     key = os.environ.get("SSAI_COPILOT_KEY", "")
@@ -61,11 +54,8 @@ def _lane_key_given() -> bool:
     return len(key) >= MIN_KEY_LEN and hmac.compare_digest(given.encode(), key.encode())
 
 
-def _bounded(value, default: int, lo: int, hi: int) -> int:
-    try:
-        return max(lo, min(hi, int(value)))
-    except (TypeError, ValueError):
-        return default
+def _authorized() -> bool:
+    return is_admin() or _lane_key_given()
 
 
 def _verdict_text(raw) -> str:

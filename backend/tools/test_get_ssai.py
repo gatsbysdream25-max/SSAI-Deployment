@@ -29,13 +29,16 @@ def write(path, text, mode=None):
         os.chmod(path, mode)
 
 
-def make_release(folder, tag, claimed_version=None, evil_path=False, bad_checksum=False):
-    """Write swarmsentinel-<tag>.tar.gz and its .sha256 into folder, plus the JSON the 'newest release' check reads."""
+def make_release(folder, tag, claimed_version=None, evil_path=False, bad_checksum=False, signers=None, sign_with=None):
+    """Write swarmsentinel-<tag>.tar.gz and its .sha256 into folder, plus the JSON the 'newest release' check reads.
+    signers: the package's deploy/release-signers text; sign_with: a private key file to write the .sig with."""
     stage = os.path.join(folder, 'stage-' + tag)
     top = os.path.join(stage, 'SwarmSentinel')
     write(os.path.join(top, 'backend', 'app.py'), 'print("app")\n')
     write(os.path.join(top, 'deploy', 'install.sh'), FAKE_INSTALLER, 0o755)
     write(os.path.join(top, 'VERSION'), f'{claimed_version or tag} (abc123)\n')
+    if signers is not None:
+        write(os.path.join(top, 'deploy', 'release-signers'), signers)
     package = os.path.join(folder, f'swarmsentinel-{tag}.tar.gz')
     with tarfile.open(package, 'w:gz') as archive:
         archive.add(top, arcname='SwarmSentinel')
@@ -49,6 +52,21 @@ def make_release(folder, tag, claimed_version=None, evil_path=False, bad_checksu
         digest = '0' * 64
     write(package + '.sha256', f'{digest} *swarmsentinel-{tag}.tar.gz\n')
     write(os.path.join(folder, 'latest.json'), json.dumps({'tag_name': tag}))
+    if sign_with:
+        subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', sign_with, '-n', 'ssai-release', package], check=True,
+                       capture_output=True, timeout=30)
+
+
+def new_key(folder, name):
+    """A fresh ed25519 key pair (no passphrase); returns (private key path, public key text)."""
+    path = os.path.join(folder, name)
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', path], check=True, capture_output=True, timeout=30)
+    with open(path + '.pub', encoding='utf-8') as handle:
+        return path, handle.read().strip()
+
+
+def signers_file(public_key):
+    return f'# comment line\nssai-release namespaces="ssai-release" {public_key}\n'
 
 
 @unittest.skipUnless(CAN_RUN, 'needs bash, curl, tar and sha256sum on Linux')
@@ -153,6 +171,60 @@ class OneLineInstaller(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn('not empty', done.stderr)
         self.assertTrue(os.path.isfile(os.path.join(self.dir, 'my-notes.txt')))
+
+    # ── --signer: the publisher's key, obtained separately, pins the first install (2026-11-27) ──
+    def keys(self):
+        if not shutil.which('ssh-keygen'):
+            self.skipTest('needs ssh-keygen')
+        return new_key(self.tmp, 'release-key'), new_key(self.tmp, 'intruder-key')
+
+    def test_a_release_signed_with_the_given_key_installs(self):
+        (key, pub), _ = self.keys()
+        make_release(self.release, 'v1.2.3', signers=signers_file(pub), sign_with=key)
+        done = self.run_script('--signer', pub)                           # the whole .pub line, comment and all
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('signature valid', done.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(self.dir, 'backend', 'app.py')))
+
+    def test_a_release_signed_with_another_key_or_not_signed_installs_nothing(self):
+        (_, pub), (intruder, intruder_pub) = self.keys()
+        make_release(self.release, 'v1.2.3', signers=signers_file(intruder_pub), sign_with=intruder)   # a taken-over release page
+        done = self.run_script('--signer', pub)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('not signed with the key', done.stderr)
+        self.assertFalse(os.path.exists(self.dir))
+        make_release(self.release, 'v1.2.4', signers=signers_file(pub))                                # no .sig at all
+        done = self.run_script('--signer', pub)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('no signature', done.stderr)
+        self.assertFalse(os.path.exists(self.dir))
+
+    def test_the_package_must_keep_trusting_the_given_key_for_its_updates(self):
+        (key, pub), (_, intruder_pub) = self.keys()
+        make_release(self.release, 'v1.2.3', signers=signers_file(intruder_pub), sign_with=key)
+        done = self.run_script('--signer', pub)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('does not list the key', done.stderr)
+        self.assertFalse(os.path.exists(self.dir))
+
+    def test_without_signer_the_release_keys_fingerprint_is_shown(self):
+        (key, pub), _ = self.keys()
+        make_release(self.release, 'v1.2.3', signers=signers_file(pub), sign_with=key)
+        done = self.run_script()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        fingerprint = subprocess.run(['ssh-keygen', '-l', '-f', key + '.pub'], capture_output=True, text=True).stdout.split()[1]
+        self.assertIn(f'signed by {fingerprint}', done.stdout)
+        make_release(self.release, 'v1.2.4', signers='# no key yet\n')
+        shutil.rmtree(self.dir)
+        self.assertIn('checksum only', self.run_script().stdout)
+
+    def test_a_signer_that_is_not_a_public_key_is_refused(self):
+        make_release(self.release, 'v1.2.3')
+        for bad in ('not-a-key', 'ssh-ed25519 AAAA;rm -rf ~', '-----BEGIN OPENSSH PRIVATE KEY-----'):
+            done = self.run_script('--signer', bad)
+            self.assertNotEqual(done.returncode, 0, bad)
+            self.assertIn('does not look like an OpenSSH public key', done.stderr)
+        self.assertFalse(os.path.exists(self.dir))
 
     def test_a_truncated_download_runs_nothing(self):
         # curl | bash: if the connection drops before the last line, bash has not seen main, so nothing is executed.

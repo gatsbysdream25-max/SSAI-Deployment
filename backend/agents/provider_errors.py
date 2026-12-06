@@ -39,6 +39,8 @@ def classify(exc: BaseException) -> tuple:
             return NO_CREDITS, text
         if code in (401, 403):
             return BAD_KEY, text
+        if code == 400 and any(w in low for w in ("api key", "api_key", "apikey")):
+            return BAD_KEY, text          # Google answers a wrong key with 400 "Please pass a valid API key" (API_KEY_INVALID)
         if code == 404 or (code == 400 and "model" in low):
             return BAD_MODEL, text
         if code == 429:

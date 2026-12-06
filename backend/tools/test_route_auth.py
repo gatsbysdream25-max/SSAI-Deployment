@@ -16,6 +16,7 @@ os.environ['DATABASE_URL'] = f'sqlite:///{_TMP}/routes-test.db'
 os.environ['SSAI_API_KEY'] = ADMIN = 'route-matrix-admin-key'
 os.environ['SSAI_VIEWER_KEY'] = VIEWER = 'route-matrix-viewer-key'
 os.environ.pop('SSAI_TRUSTED_PROXIES', None)
+os.environ['SSAI_UPDATE_CHECK'] = 'off'          # the matrix calls every route; the update check must not ask GitHub
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
@@ -90,7 +91,10 @@ class Matrix(unittest.TestCase):
         self.token = token
         auth.node_ingest = auth.SlidingWindow(10000, 60)
         auth.enroll_failures = auth.SlidingWindow(10000, 300)
+        auth.login_failures = auth.SlidingWindow(auth.login_failures.limit, 300)      # a fresh count: one test's wrong passwords must not lock out the next
+        auth.login_failures_all = auth.SlidingWindow(auth.login_failures_all.limit, 300)
         auth.set_admin_password('a valid test password')        # a real install always has one
+        self.appmod._rl_hits.clear()                              # the per-address limit (30 a minute) starts fresh too
 
     def tearDown(self):
         self.db.session.remove()
@@ -184,6 +188,103 @@ class Matrix(unittest.TestCase):
     def test_anonymous_routes_never_answer_with_a_server_error(self):
         for method, rule in sorted(ANONYMOUS):
             self.assertLess(self.call(method, rule).status_code, 500, f'{method} {rule}')
+
+    def test_a_body_that_is_json_but_not_an_object_never_causes_a_server_error(self):
+        """A JSON list, string, number or null used to reach `.get()` in 15 routes and fail with a 500 (2026-11-27). Every
+        write route is called as a signed-in person (CSRF token sent), with the admin key, and with a node token."""
+        from unittest import mock
+        c = self.app.test_client()
+        self.assertEqual(c.post('/login', json={'password': 'a valid test password'}).status_code, 200)
+        with c.session_transaction() as s:
+            csrf = s['csrf']
+        refused = OSError('no system commands from this test')
+        callers = (('a person', {'X-CSRF-Token': csrf}), ('the admin key', {'X-API-Key': ADMIN}),
+                   ('a node token', {'X-API-Key': self.token}))
+        with mock.patch('subprocess.run', side_effect=refused), mock.patch('subprocess.Popen', side_effect=refused):
+            for method, rule in self.pairs:
+                if method == 'GET' or rule == '/logout':          # signing out would end the person's session mid-test
+                    continue
+                for body in ([1, 2], 'text', 7, None):
+                    for who, headers in callers:
+                        r = getattr(c, method.lower())(dummy(rule), headers=headers, json=body)
+                        self.assertLess(r.status_code, 500, f'{method} {rule} with {body!r} from {who}: {r.get_data(as_text=True)[:200]}')
+
+    def test_a_field_of_the_wrong_type_never_causes_a_server_error(self):
+        """(2026-11-28) A list where text was expected (a finding's status), an object as an agent's status, a 25-digit
+        counter or Infinity each failed with a 500. Every field name the routes read is sent with each odd value, to every
+        write route, by a person, the admin key and a node token."""
+        from unittest import mock
+        names = set()
+        for folder in (BACKEND, os.path.join(BACKEND, 'routes')):
+            for fname in os.listdir(folder):
+                if fname.endswith('.py'):
+                    with open(os.path.join(folder, fname), encoding='utf-8') as f:
+                        names |= set(re.findall(r"""(?:\.get\(|\[)['"]([A-Za-z_]\w{1,40})['"]""", f.read()))
+        c = self.app.test_client()
+        self.assertEqual(c.post('/login', json={'password': 'a valid test password'}).status_code, 200)
+        with c.session_transaction() as s:
+            csrf = s['csrf']
+        refused = OSError('no system commands from this test')
+        callers = (('a person', {'X-CSRF-Token': csrf}), ('the admin key', {'X-API-Key': ADMIN}),
+                   ('a node token', {'X-API-Key': self.token}))
+        odd = ([1, 'x'], {'a': 1}, 10 ** 25, -1, True, 1.5)
+        failures = []
+
+        def send(method, rule, who, headers, label, **kw):
+            try:
+                r = getattr(c, method.lower())(dummy(rule), headers=headers, **kw)
+                answered = isinstance(r.get_json(silent=True), dict) and 'error' in r.get_json(silent=True)
+                if r.status_code >= 500 and not answered:    # a 502 "could not run ufw" is the route's own answer here
+                    failures.append(f'{method} {rule} with {label} from {who}: {r.status_code} {r.get_data(as_text=True)[:200]}')
+            except Exception as exc:                               # noqa: BLE001 -- TESTING mode raises: note it, carry on
+                failures.append(f'{method} {rule} with {label} from {who}: {type(exc).__name__}: {exc}'[:300])
+        infinity = '{"%s": Infinity}' % '": Infinity, "'.join(sorted(names))
+        from models import AutoAction, Node, NodeAction, PendingRemediation, Threat     # rows behind the dummy ids, so the
+        for model in (Threat, PendingRemediation, AutoAction, NodeAction):               # routes read the body, not a 404
+            self.db.session.query(model).filter_by(id=999999).delete()
+        self.db.session.query(Node).filter_by(node_id='nonexistent-x').delete()
+        self.db.session.add_all([
+            Threat(id=999999, url='http://203.0.113.77/x', type='malware-url', severity='high', status='active'),
+            PendingRemediation(id=999999, threat_id=999999, kind='ip', target='203.0.113.77', status='pending'),
+            AutoAction(id=999999, action='block-bad-ip', kind='ip', target='203.0.113.77', status='done', dry_run=False),
+            Node(node_id='nonexistent-x', hostname='x', status='active', token_hash='0' * 64, registered=datetime.now(timezone.utc)),
+            NodeAction(id=999999, node_id='nonexistent-x', action='block-ip', status='done')])
+        self.db.session.commit()
+        with mock.patch('subprocess.run', side_effect=refused), mock.patch('subprocess.Popen', side_effect=refused), \
+                mock.patch.dict(os.environ, {'SSAI_APPROVAL_REQUIRES_PERSON': '1'}):
+            for method, rule in self.pairs:
+                if method == 'GET' or rule in ('/logout', '/login'):
+                    continue
+                self.appmod._rl_hits.clear()                     # a 429 would hide what the route does with the body
+                for who, headers in callers:
+                    for value in odd:
+                        body = {n: value for n in names}
+                        body['agentId'] = body['name'] = 'probe@matrix-node'
+                        send(method, rule, who, headers, f'fields = {value!r}', json=body)
+                    send(method, rule, who, {**headers, 'Content-Type': 'application/json'}, 'Infinity', data=infinity)
+                    self.db.session.rollback()
+        self.assertEqual(failures, [], '\n'.join(sorted(set(f.split(': ', 1)[0] + ': ' + f.split(': ', 1)[1][:160] for f in failures))))
+
+    def test_numbers_out_of_range_in_the_query_never_cause_a_server_error_or_lift_a_cap(self):
+        """(2026-11-28) ?limit=-1 reached SQLite as LIMIT -1 (no limit at all) and a 25-digit offset or id failed with a 500."""
+        from models import Threat
+        for i in range(3):
+            self.db.session.add(Threat(url=f'http://203.0.113.{i}/', type='malware-url', severity='low', status='active'))
+        self.db.session.commit()
+        c = self.app.test_client()
+        admin = {'X-API-Key': ADMIN}
+        self.assertEqual(len(c.get('/api/threats/?limit=-1', headers=admin).get_json()), 1)
+        huge = str(10 ** 25)
+        query = '&'.join(f'{k}={v}' for k in ('limit', 'offset', 'exclude_id', 'after_id', 'hours', 'ids', 'since')
+                         for v in (huge,)) + '&url=http://203.0.113.1/'
+        from unittest import mock
+        refused = OSError('no system commands from this test')
+        with mock.patch('subprocess.run', side_effect=refused), mock.patch('subprocess.Popen', side_effect=refused):
+            for method, rule in self.pairs:
+                if method == 'GET':
+                    for q in (query, query.replace(huge, '-' + huge), 'limit=-1&offset=-5'):
+                        r = c.get(f'{dummy(rule)}?{q}', headers=admin)
+                        self.assertLess(r.status_code, 500, f'{rule}?{q[:60]}: {r.get_data(as_text=True)[:200]}')
 
     def test_no_anonymous_response_contains_a_configured_secret(self):
         secrets_ = [v for k, v in os.environ.items() if any(t in k for t in ('KEY', 'TOKEN', 'SECRET', 'PASSWORD')) and len(v) >= 8]

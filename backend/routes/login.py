@@ -6,6 +6,7 @@ to the audit file.
 from flask import Blueprint, jsonify, make_response, redirect, render_template, request, session
 
 import auth as _auth
+from request_helpers import json_object
 
 login_bp = Blueprint("login", __name__)
 
@@ -127,7 +128,7 @@ def change_admin_password():
     ip = _auth.client_ip()
     if _auth.login_failures.count(ip) >= _auth.login_failures.limit:
         return jsonify({'error': 'Too many failed attempts. Wait a few minutes.'}), 429
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     if _auth.load_admin() is not None and not _auth.verify_password(str(data.get('current', ''))):
         _auth.login_failures.hit(ip)
         remediation.audit(_audit_path(), action='password-change', ok=False, by=ip)

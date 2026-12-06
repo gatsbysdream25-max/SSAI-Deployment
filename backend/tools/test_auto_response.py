@@ -510,6 +510,33 @@ class Ending(Base):
         self.assertEqual(AutoAction.query.get(row.id).status, 'expired')
         self.assertNotIn(f'auto:{row.id}', alerts._read_undo_failures())
 
+    def test_an_ending_block_leaves_a_block_someone_else_still_holds(self):
+        """The firewall rule is shared: an automatic block's expiry or Undo used to lift a person's permanent block of the same
+        address (2026-11-27)."""
+        person = self.threat(status='blocked')                             # blocked from the dashboard, no time limit
+        fake = Fake()
+        due = self.done(expires=NOW - timedelta(minutes=1))
+        self.assertEqual(AR.sweep(self.audit, deps=fake.deps(), now=NOW)['expired'], 1)
+        self.assertEqual(fake.calls, [])                                   # the rule stays
+        self.assertEqual(AutoAction.query.get(due.id).status, 'expired')
+        self.assertIn(f'finding {person.id}', AutoAction.query.get(due.id).detail)
+        proposal = PendingRemediation(threat_id=person.id + 1, kind='ip', target='203.0.113.9', status='approved')
+        db.session.add(proposal)
+        person.status = 'active'
+        db.session.commit()
+        AR.undo(self.done().id, 'dana', self.audit, deps=fake.deps())      # an approved proposal holds it now
+        self.assertEqual(fake.calls, [])
+        proposal.status = 'rolled_back'
+        db.session.commit()
+        AR.undo(self.done().id, 'dana', self.audit, deps=fake.deps())      # nobody else: lifted
+        self.assertEqual(fake.calls, [('unblock', '203.0.113.9')])
+
+    def test_an_address_already_blocked_by_a_person_is_not_blocked_again(self):
+        self.threat(status='blocked')
+        row, fake = self.run_on(self.threat())
+        self.assertIsNone(row)
+        self.assertEqual(fake.calls, [])
+
     def test_sweep_with_nothing_due_builds_nothing(self):
         with mock.patch.object(AR, 'Deps', side_effect=AssertionError('should not be built')):
             self.assertEqual(AR.sweep(self.audit, now=NOW), {'expired': 0, 'errors': []})

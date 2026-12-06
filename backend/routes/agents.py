@@ -6,8 +6,26 @@ import time
 
 import fleet
 from auth import identity, node_rate_limited
+from request_helpers import _clean_str
 
 agents_bp = Blueprint('agents', __name__)
+_MAX_COUNT = 2 ** 62        # a counter past SQLite's 64-bit integers failed the commit with a 500
+_MAX_HEALTH = 64 * 1024
+
+
+def _text(data, key, maxlen, default=''):
+    """A text field cut to its column's length; a number, list or object counts as not sent (it used to be stored as is,
+    or fail the commit). Missing -> `default`."""
+    v = data.get(key)
+    return _clean_str(v, maxlen) if isinstance(v, str) else default
+
+
+def _agent_id(data):
+    for key in ('agentId', 'name'):
+        v = _text(data, key, 100)
+        if v:
+            return v
+    return ''
 
 
 def _check_auth():
@@ -68,9 +86,9 @@ def register_agent():
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     data = request.get_json()
-    if not data:
-        return jsonify({'error': 'JSON body required'}), 400
-    agent_id = data.get('agentId') or data.get('name')
+    if not isinstance(data, dict) or not data:      # a JSON list or string used to reach data.get() and fail with a 500
+        return jsonify({'error': 'JSON object required'}), 400
+    agent_id = _agent_id(data)
     if not agent_id:
         return jsonify({'error': 'agentId required'}), 400
     denied = _gate(agent_id)
@@ -80,21 +98,21 @@ def register_agent():
     if not agent:
         agent = Agent(
             name=agent_id,
-            type=data.get('agentMode', data.get('type', 'scanner')),
-            role=data.get('role', ''),
-            description=data.get('description', ''),
-            hostname=data.get('hostname', ''),
-            platform=data.get('platform', ''),
+            type=_text(data, 'agentMode', 100) or _text(data, 'type', 100) or 'scanner',
+            role=_text(data, 'role', 100),
+            description=_text(data, 'description', 300),
+            hostname=_text(data, 'hostname', 200),
+            platform=_text(data, 'platform', 50),
             status='active',
         )
         db.session.add(agent)
     else:
         agent.last_seen   = datetime.now(timezone.utc)
         agent.status      = 'active'
-        agent.role        = data.get('role', agent.role or '')
-        agent.description = data.get('description', agent.description or '')
-        agent.hostname    = data.get('hostname', agent.hostname or '')
-        agent.platform    = data.get('platform', agent.platform or '')
+        agent.role        = _text(data, 'role', 100, agent.role or '')
+        agent.description = _text(data, 'description', 300, agent.description or '')
+        agent.hostname    = _text(data, 'hostname', 200, agent.hostname or '')
+        agent.platform    = _text(data, 'platform', 50, agent.platform or '')
     _remember_version(data)
     db.session.commit()
     return jsonify({'success': True, 'agent': agent.to_dict()}), 201
@@ -110,9 +128,9 @@ def heartbeat():
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     data = request.get_json()
-    if not data:
-        return jsonify({'error': 'JSON body required'}), 400
-    agent_id = data.get('agentId') or data.get('name')
+    if not isinstance(data, dict) or not data:      # a JSON list or string used to reach data.get() and fail with a 500
+        return jsonify({'error': 'JSON object required'}), 400
+    agent_id = _agent_id(data)
     if not agent_id:
         return jsonify({'error': 'agentId required'}), 400
     denied = _gate(agent_id)
@@ -121,18 +139,14 @@ def heartbeat():
     agent = Agent.query.filter_by(name=agent_id).first()
     if not agent:
         return jsonify({'error': 'unknown agent — register first'}), 404
-    agent.status    = data.get('status', 'active')
+    agent.status    = _text(data, 'status', 50) or 'active'
     agent.last_seen = datetime.now(timezone.utc)
-    if 'scan_count' in data:
-        try:
-            agent.scans_count = int(data['scan_count'])
-        except (TypeError, ValueError):
-            pass
-    if 'threat_count' in data:
-        try:
-            agent.threats_found = int(data['threat_count'])
-        except (TypeError, ValueError):
-            pass
+    for key, column in (('scan_count', 'scans_count'), ('threat_count', 'threats_found')):
+        if key in data:
+            try:
+                setattr(agent, column, max(0, min(_MAX_COUNT, int(data[key]))))
+            except (TypeError, ValueError, OverflowError):            # OverflowError: Infinity is accepted by the JSON parser
+                pass
     if data.get('last_scan'):
         try:
             agent.last_scan = datetime.fromisoformat(data['last_scan'])
@@ -140,7 +154,9 @@ def heartbeat():
             agent.last_scan = datetime.now(timezone.utc)
     if 'provider_health' in data:
         try:
-            agent.provider_health = json.dumps(data['provider_health'])
+            health = json.dumps(data['provider_health'], allow_nan=False)     # NaN would break the browser's JSON.parse
+            if len(health) <= _MAX_HEALTH:                            # a few hundred bytes in practice; never megabytes
+                agent.provider_health = health
         except (TypeError, ValueError):
             pass
     _remember_version(data)

@@ -40,3 +40,36 @@ def _clean_list_of_str(v, maxlen=_MAX_LIST, item_maxlen=64):
 def _utcnow():
     """Now in UTC without a time-zone marker, the form the database stores."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def json_object():
+    """The request's JSON body when it is a JSON object, otherwise {} (no body, bad JSON, or a list, string or number), so
+    each route's own "missing field" answer applies. `request.get_json(silent=True) or {}` let a list through, and the
+    route's first .get() then failed with a 500."""
+    from flask import request
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+MAX_ID = 2 ** 62       # past SQLite's 64-bit integers a query fails with OverflowError (a 500)
+
+
+def bounded(value, default, lo, hi):
+    """`value` as a whole number kept within lo..hi, or `default` when it is missing or not a number."""
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def int_arg(name, default, lo, hi):
+    """The query-string number `name`, kept within lo..hi (`default` when missing or not a number). `min(int(x), 1000)`
+    alone let ?limit=-1 through, which SQLite reads as 'no limit', and a 25-digit offset failed with a 500."""
+    from flask import request
+    return bounded(request.args.get(name), default, lo, hi)
+
+
+def id_arg(name):
+    """The query-string id `name` as a whole number, or None when it is missing, not a number or out of range."""
+    v = int_arg(name, None, -1, MAX_ID + 1)
+    return v if v is not None and 0 <= v <= MAX_ID else None

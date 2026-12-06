@@ -12,7 +12,6 @@ wrong block (a legitimate site or device cut off) must be one click to undo. Not
 testable with fakes; the app passes the real subprocess/requests in.
 """
 import ipaddress
-import json
 import logging
 import os
 import re
@@ -256,8 +255,8 @@ def audit(path, **event):
     A failure is logged loudly, because a missing audit line is itself something an operator must hear about."""
     event['time'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
     try:
-        import logsafe
-        logsafe.append_line(path, json.dumps(event, separators=(',', ':')))
+        import audit_chain                                  # each line carries the hash of the one before it (AU-1)
+        audit_chain.append(path, event)
     except OSError as exc:
         logging.getLogger('remediation').error(f'AUDIT LINE NOT WRITTEN ({event.get("action")}): {exc}')
     return event
@@ -269,8 +268,8 @@ def audit_before_acting(path, **event):
     must never be held up by a full disk."""
     event['time'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
     try:
-        import logsafe
-        logsafe.append_line(path, json.dumps(event, separators=(',', ':')))
+        import audit_chain
+        audit_chain.append(path, event)
     except OSError as exc:
         raise RemediationError(f'the audit log could not be written, so nothing was blocked ({exc.__class__.__name__}); fix the disk or permissions and try again')
     return event

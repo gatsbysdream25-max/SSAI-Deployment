@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, request
 import auth as _auth
 import fleet
 from models import Agent, EnrollmentCode, Node, Threat, db
-from request_helpers import _clean_list_of_str, _clean_severity, _clean_str, _clean_tier, _utcnow
+from request_helpers import _clean_list_of_str, _clean_severity, _clean_str, _clean_tier, _utcnow, json_object
 
 nodes_bp = Blueprint("nodes", __name__)
 
@@ -28,6 +28,12 @@ def _rate_limited(bucket):
     return limited(bucket)
 
 
+def _who():
+    """Who did an admin action, for the audit file: the signed-in person (or 'key') and the real client address. Codes,
+    revocations and removals recorded only the address, which behind a proxy is the proxy's."""
+    return f"{_auth.approving_person() or 'key'} @ {_auth.client_ip()}"[:100]
+
+
 @nodes_bp.route("/api/node/register", methods=["POST"])
 def node_register():
     """Enrol a machine: a valid, unused, unexpired enrolment code -> that machine's own token, shown once."""
@@ -35,7 +41,7 @@ def node_register():
     ip = _auth.client_ip()
     if _auth.enroll_failures.count(ip) >= _auth.enroll_failures.limit:
         return jsonify({"error": "too many failed attempts; try again later"}), 429
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     code = _auth.normalize_code(data.get("enrollCode") or data.get("code"))
     now = _utcnow()
     row = EnrollmentCode.query.filter_by(code_hash=_auth.hash_secret(code)).first() if code else None
@@ -113,19 +119,19 @@ def create_enrollment_code():
     from datetime import timedelta
     if not _auth.is_admin():
         return jsonify({"error": "Unauthorized"}), 401
-    body = request.get_json(silent=True) or {}
+    body = json_object()
     nid = _auth.clean_node_id(body.get("node_id")) or None
     try:
         ttl = min(max(int(body.get("ttl_minutes", 60)), 5), 1440)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):          # OverflowError: Infinity
         ttl = 60
     now = _utcnow()
     EnrollmentCode.query.filter(EnrollmentCode.expires_at < now - timedelta(days=7)).delete()
     code = _auth.new_code()
     db.session.add(EnrollmentCode(code_hash=_auth.hash_secret(_auth.normalize_code(code)), node_id=nid, created_at=now,
-                                  expires_at=now + timedelta(minutes=ttl), created_by=_auth.client_ip()))
+                                  expires_at=now + timedelta(minutes=ttl), created_by=_who()))
     db.session.commit()
-    remediation.audit(_audit_path(), action="enrollment-code", ok=True, node=nid, ttl_minutes=ttl, by=_auth.client_ip())
+    remediation.audit(_audit_path(), action="enrollment-code", ok=True, node=nid, ttl_minutes=ttl, by=_who())
     return jsonify({"code": code, "node_id": nid, "ttl_minutes": ttl,
                     "expires_at": (now + timedelta(minutes=ttl)).isoformat() + "Z", "hub_url": request.host_url.rstrip("/")})
 
@@ -138,9 +144,19 @@ def revoke_node(node_id):
         return jsonify({"error": "Unauthorized"}), 401
     node = Node.query.filter_by(node_id=node_id).first_or_404()
     node.status, node.token_hash, node.token_hint, node.revoked_at = "revoked", None, None, _utcnow()
+    cancelled = _cancel_waiting_actions(node_id, "the machine was revoked")
     db.session.commit()
-    remediation.audit(_audit_path(), action="revoke-node", ok=True, node=node_id, by=_auth.client_ip())
+    remediation.audit(_audit_path(), action="revoke-node", ok=True, node=node_id, by=_who(),
+                      **({"actions_cancelled": cancelled} if cancelled else {}))
     return jsonify({"ok": True, "node_id": node_id, "credential": "revoked"})
+
+
+def _cancel_waiting_actions(node_id, why):
+    """Close the actions still queued for a machine that can no longer fetch them: they showed as 'queued' for good, since
+    only the machine's own poll expired them. Committed by the caller. Returns how many."""
+    from models import NodeAction
+    return (NodeAction.query.filter(NodeAction.node_id == node_id, NodeAction.status == "queued")
+            .update({"status": "expired", "finished_at": _utcnow(), "result": why}, synchronize_session=False))
 
 
 @nodes_bp.route("/api/nodes/<node_id>", methods=["DELETE"])
@@ -152,20 +168,24 @@ def delete_node(node_id):
     node = Node.query.filter_by(node_id=node_id).first_or_404()
     # The machine's agents are named <agent>@<node id>. Deleting only the machine left them on the dashboard as "active".
     removed = Agent.query.filter(Agent.name.endswith("@" + node_id, autoescape=True)).delete(synchronize_session=False)
+    _cancel_waiting_actions(node_id, "the machine was removed")
     db.session.delete(node)
     db.session.commit()
-    remediation.audit(_audit_path(), action="delete-node", ok=True, node=node_id, agents_removed=removed, by=_auth.client_ip())
+    remediation.audit(_audit_path(), action="delete-node", ok=True, node=node_id, agents_removed=removed, by=_who())
     return jsonify({"ok": True})
 
 
 # ─── Signal endpoints (v2.1.0 protocol) ─────────────────────────────────────
 @nodes_bp.route("/api/signal", methods=["POST"])
 def submit_signal():
-    """A node reports a threat signal. Needs that node's own token; the node id comes from the token, never from the
-    request body. Saved as a new threat."""
+    """A node reports a threat signal (the older protocol; agents now use POST /api/threats/). Needs that node's own token;
+    the node id comes from the token, never from the request body. It takes the same path as every other report: a repeat
+    is merged into the finding already known, and one the operator dismissed or resolved stays suppressed. (It used to save
+    a new row every time, skipping that memory, so one ongoing condition became a pile of duplicate findings.)"""
+    from routes.threats import ingest
     if _rate_limited('signal'):
         return jsonify({"error": "rate limited"}), 429
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     # A signal must come with an enrolled node's own token; the node id is that token's, never taken from the body
     # (node ids are listed publicly, so trusting one was an open door for forged threats).
     who = _auth.identity()
@@ -182,10 +202,9 @@ def submit_signal():
         description = f"TTPs: {','.join(ttps)}  platform: {_clean_str(data.get('platform',''), 64)}",
         detected_by = node_id,
         node_id     = node_id,
+        status      = "active",
     )
-    db.session.add(threat)
-    db.session.commit()
-    return jsonify({"success": True, "id": threat.id}), 201
+    return ingest(threat, who)
 
 
 @nodes_bp.route("/api/signal/feed", methods=["GET"])

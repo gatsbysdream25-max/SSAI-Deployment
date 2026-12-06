@@ -7,12 +7,13 @@
   POST /api/node/actions/<id>/result           the PC's agent reports the outcome (its own token)
 See node_actions.py for what an action may be. The intent is written to the audit file BEFORE it is queued.
 """
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify
 
 import auth as _auth
 import node_actions
 import remediation
 from models import NodeAction
+from request_helpers import json_object
 
 node_actions_bp = Blueprint("node_actions", __name__)
 
@@ -60,7 +61,7 @@ def _queue(node_id, action, args, ttl_hours, reason, threat_id):
 def queue_action(node_id):
     if not _auth.is_admin():
         return jsonify({"error": "Unauthorized"}), 401
-    body = request.get_json(silent=True) or {}
+    body = json_object()
     return _queue(node_id, str(body.get("action", "")), body.get("args") if "args" in body else {}, body.get("ttl_hours"),
                   str(body.get("reason", "")), body.get("threat_id"))
 
@@ -97,7 +98,7 @@ def result(id):
         return jsonify({"ok": False, "error": "a node credential is required"}), 401
     if _auth.node_rate_limited(who.node):
         return jsonify({"error": "rate limited"}), 429
-    body = request.get_json(silent=True) or {}
+    body = json_object()
     row = node_actions.record_result(who.node, id, body.get("ok") is True, body.get("detail"), body.get("undone") is True)
     if row is None:
         return jsonify({"ok": False, "error": "no such action in a state that takes a result"}), 404

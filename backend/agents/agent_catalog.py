@@ -56,6 +56,10 @@ CATALOG: Dict[str, dict] = {
                                       "never one family agreeing with itself. Set SSAI_VERIFIER_PROVIDER to reserve a model for it."},
     "RemediationSweepAgent": {"tier": "core", "default_on": True,
                              "notes": "Expires unapproved remediation proposals and auto-reverts an approved block once its TTL passes."},
+    "FleetWatchAgent":      {"tier": "core", "default_on": True,
+                             "notes": "Raises a finding when an enrolled machine stops reporting (its agent stopped, lost its network or was "
+                                      "switched off). Watches Linux machines by default; SSAI_SILENT_NODE_PLATFORMS and "
+                                      "SSAI_SILENT_NODE_MINUTES (default 60) change that."},
     "RedTeamAgent":         {"tier": "core", "default_on": True,
                              "notes": "Attacks SSAI itself every 6 hours (data leaks through the cloud gate, a spoofed AI voice, prompt "
                                       "injection, AI-triggered actions) using the real code with fake data: no network, no changes. "
@@ -111,7 +115,7 @@ def load_overrides(path: Optional[str] = None) -> Dict[str, bool]:
 HUB_ONLY = frozenset({
     "NetworkScanAgent", "PiHoleAgent", "EmailQuarantineAgent",
     "SwarmConsensusAgent", "ConsensusVerifierAgent", "LocalAnalyzerAgent",
-    "RemediationSweepAgent", "RedTeamAgent",
+    "RemediationSweepAgent", "RedTeamAgent", "FleetWatchAgent",
 })
 
 
@@ -176,11 +180,8 @@ def set_agent_enabled(name: str, enabled: bool, path: Optional[str] = None) -> N
     except (OSError, ValueError, AttributeError):
         current = {}
     current[name] = bool(enabled)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"enabled": current, "updated": datetime.now(timezone.utc).isoformat()}, f, indent=1)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, {"enabled": current, "updated": datetime.now(timezone.utc).isoformat()}, indent=1)
     if path == _PATH:
         _cache["mtime"] = None
 

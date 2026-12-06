@@ -11,8 +11,12 @@ Rules (a threat is removed when it matches one):
   low       not seen for --low-days    (default 30)   e.g. months of firewall-block log noise
   medium and above, only once RESOLVED or DISMISSED and not seen for --other-days (default 365)
 
-Never removed: an ACTIVE medium/high/critical threat, however old (someone has not dealt with it), and anything newer
-than its window. Deleting is irreversible, so --apply first writes a consistent backup next to the database and refuses
+Never removed: an ACTIVE medium/high/critical threat, however old (someone has not dealt with it), anything newer
+than its window, and a finding something still blocks: one a person blocked (status 'blocked', whatever its
+severity), or one an open proposal or a standing automatic block points to. Deleting those left the firewall rule
+in place with nothing on the dashboard to lift it, and let a reused id point the block at an unrelated finding. The
+newest row is also always kept, so ids are never handed out twice (see _keep). Deleting is irreversible, so --apply
+first writes a consistent backup next to the database and refuses
 to continue if it cannot. Threats already exported to the ledger stay in the ledger. Run it as the account that owns the
 database, and stop nothing: deletes run in small batches so the dashboard and agents keep working.
 """
@@ -38,29 +42,52 @@ RULES = (
 )
 
 
-def _predicate(days):
-    """One WHERE clause and its parameters covering every rule."""
+# Holders of a block (see remediation_queue.other_holds): the row is kept while any of them stands.
+_HOLDERS = (
+    ('pending_remediation', "SELECT threat_id FROM pending_remediation WHERE status IN ('pending','approving','approved')"),
+    ('auto_action', "SELECT threat_id FROM auto_action WHERE status = 'done' AND threat_id IS NOT NULL"),
+)
+
+
+def _keep(conn):
+    """SQL that is true for a row retention must leave alone whatever its age (a blocked finding or one a block points to,
+    and the newest row of all).
+
+    The newest row is the table's high-water mark. The id column has no AUTOINCREMENT, so SQLite gives a new row
+    max(id) + 1: once the newest rows were deleted (a batch of feed listings reaching 14 days), their ids were handed out
+    again. Everything that pages by id then skipped the new findings: the ledger cursor (October) and a SIEM or TAXII
+    client polling with after_id. Keeping that one row means an id is never reused."""
+    parts = ["status = 'blocked'", "id = (SELECT MAX(id) FROM threat)"]
+    for table, sql in _HOLDERS:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            parts.append(f'id IN ({sql})')
+    return ' OR '.join(parts)
+
+
+def _predicate(days, conn):
+    """One WHERE clause and its parameters covering every rule, minus the rows that must be kept."""
     clauses, params = [], []
     for _name, sql, key in RULES:
         clauses.append(f'({sql})')
         params.append(f'-{int(days[key])} days')
-    return ' OR '.join(clauses), params
+    return f"({' OR '.join(clauses)}) AND NOT ({_keep(conn)})", params
 
 
 def plan(conn, days):
     """[(rule name, rows it would remove)] and the total (a row matching two rules is counted once)."""
     out = []
     for name, sql, key in RULES:
-        n = conn.execute(f'SELECT COUNT(*) FROM threat WHERE {sql}', (f'-{int(days[key])} days',)).fetchone()[0]
+        n = conn.execute(f'SELECT COUNT(*) FROM threat WHERE ({sql}) AND NOT ({_keep(conn)})',
+                         (f'-{int(days[key])} days',)).fetchone()[0]
         out.append((name, n))
-    where, params = _predicate(days)
+    where, params = _predicate(days, conn)
     total = conn.execute(f'SELECT COUNT(*) FROM threat WHERE {where}', params).fetchone()[0]
     return out, total
 
 
 def apply(conn, days, batch=5000, log=print):
     """Delete matching rows in batches (plus their ledger-sync bookkeeping). Returns the number of threats removed."""
-    where, params = _predicate(days)
+    where, params = _predicate(days, conn)
     removed = 0
     has_sync = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='github_sync'").fetchone() is not None
     while True:

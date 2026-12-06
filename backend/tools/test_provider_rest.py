@@ -140,5 +140,79 @@ class InThePanel(Base):
         self.assertEqual(pr.all_resting()['groq']['tries'], 1)
 
 
+class DamagedSwitches(unittest.TestCase):
+    """(2026-11-29) A damaged ai_providers.json used to mean 'the defaults', quietly switching a cloud provider the operator
+    had turned OFF back on, and saving one switch over it erased all the others."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.path = os.path.join(self.d, 'ai_providers.json')
+        self.saved = dict(swarm._overrides_cache)
+        p = mock.patch.object(swarm, '_PROVIDERS_PATH', self.path)
+        p.start()
+        self.addCleanup(p.stop)
+        swarm._overrides_cache.update(mtime=None, data={}, good=None)
+
+    def tearDown(self):
+        swarm._overrides_cache.clear()
+        swarm._overrides_cache.update(self.saved)
+
+    def damage(self):
+        with open(self.path, 'w') as f:
+            f.write('{"enabled": {"groq": false,}}')
+        os.utime(self.path, (5, 5))
+
+    def test_the_last_readable_choices_are_kept(self):
+        swarm.set_provider_enabled('groq', False)
+        self.assertFalse(swarm.provider_enabled('groq'))
+        self.damage()
+        self.assertFalse(swarm.provider_enabled('groq'), 'the operator switched it off: it stays off')
+
+    def test_with_no_earlier_choices_every_cloud_provider_counts_as_off_and_local_ones_keep_their_default(self):
+        self.damage()
+        o = swarm.load_provider_overrides()
+        self.assertFalse(swarm.provider_enabled('groq', o))
+        self.assertFalse(swarm.provider_enabled('gemini', o))
+        self.assertEqual(swarm.provider_enabled('ollama', o), bool(swarm._REGISTRY_BY_ID['ollama']['default_on']))
+
+    def test_saving_a_switch_over_a_damaged_file_is_refused_not_an_erase(self):
+        self.damage()
+        with self.assertRaises(ValueError):
+            swarm.set_provider_enabled('gemini', True)
+        with open(self.path) as f:
+            self.assertIn('"groq": false', f.read())                         # left for a person to repair
+
+    def test_no_file_at_all_is_still_just_the_defaults(self):
+        self.assertEqual(swarm.load_provider_overrides(), {})
+        swarm.set_provider_enabled('gemini', True)
+        self.assertTrue(swarm.provider_enabled('gemini'))
+
+
+class VoiceDown(Base):
+    """(2026-11-28) A voice failing on every call for hours raises ONE dashboard alert per failing spell."""
+
+    def test_an_alert_after_six_hours_of_failures_once_and_again_only_after_it_recovered(self):
+        a, raised, clock = analyzer(), [], [1000.0]
+        with mock.patch.object(swarm.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.dict(sys.modules, {'alerts': mock.Mock(raise_alert=lambda *x, **k: raised.append(x))}), \
+                mock.patch.dict(os.environ, {'SSAI_VOICE_DOWN_HOURS': ''}):
+            a._record_error('ollama', "model 'llama3.1:latest' not found", pe.BAD_MODEL)
+            clock[0] += 5 * 3600
+            a._record_error('ollama', 'still not found', pe.BAD_MODEL)
+            self.assertEqual(raised, [])                                        # five hours: not yet
+            clock[0] += 3600
+            a._record_error('ollama', 'still not found', pe.BAD_MODEL)
+            clock[0] += 3600
+            a._record_error('ollama', 'still not found', pe.BAD_MODEL)
+            self.assertEqual(len(raised), 1)                                    # once for this spell
+            self.assertEqual(raised[0][0], 'ai-voice-down')
+            self.assertIn("'ollama'", raised[0][1])
+            a._record_success('ollama')                                         # it recovered: a new spell starts over
+            a._record_error('ollama', 'down again', pe.TIMEOUT)
+            clock[0] += 7 * 3600
+            a._record_error('ollama', 'down again', pe.TIMEOUT)
+            self.assertEqual(len(raised), 2)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -47,13 +47,25 @@ def _required_entry(pid: str) -> dict:
     return entry
 
 
+def installed_name(model, names):
+    """The name to send Ollama for `model` when the server lists it in `names` (its /api/tags), else None. Ollama reads a
+    name without a tag as '<name>:latest', so 'hermes3' is installed when 'hermes3:latest' is listed, and 'llama3.1' is NOT
+    installed when only 'llama3.1:8b' is."""
+    if not model:
+        return None
+    if model in names:
+        return model
+    latest = model if ":" in model else model + ":latest"
+    return latest if latest in names else None
+
+
 class _OllamaProvider:
     name = "ollama"
 
     def __init__(self):
         self.base_url = os.environ.get("OLLAMA_URL", "")
         self.model    = model_config.model_of(_required_entry("ollama"))
-        self.available = False
+        self.available, self.problem = False, ""
         self._discover()
 
     @staticmethod
@@ -98,22 +110,34 @@ class _OllamaProvider:
 
     def _discover(self):
         """Find a working Ollama server (a program that runs AI models on your own hardware): the first of candidates()
-        that answers wins and its first installed model is used; if none answers, available stays False."""
+        that answers with at least one model wins. The configured model is used when that server has it; otherwise its
+        first installed model, by its FULL name. If none answers, available stays False and `problem` says why.
+
+        (2026-11-28) This used to take the first installed model and cut its tag off ('llama3.1:8b' -> 'llama3.1'), a name
+        Ollama does not know ("model 'llama3.1:latest' not found"), and it also replaced a configured model that WAS
+        installed. On the lab hub that voice failed on every finding since 18 Nov, so every verdict was 'degraded'."""
         tried = self.candidates(self.base_url)
         for url in tried:
             try:
                 r = requests.get(f"{url}/api/tags", timeout=3)
-                if r.ok:
-                    models = r.json().get("models", [])
-                    if models:
-                        self.model = models[0].get("name", self.model).split(":")[0]
-                    self.base_url = url
-                    self.available = True
-                    os.environ["OLLAMA_URL"] = url
-                    log.info(f"Ollama discovered: {self.model} @ {url}")
-                    return
+                if not r.ok:
+                    continue
+                names = [m.get("name") for m in r.json().get("models", []) if isinstance(m, dict) and m.get("name")]
             except Exception:
                 continue
+            if not names:
+                self.problem = f"the Ollama server at {url} has no models installed (run: ollama pull {self.model})"
+                continue
+            chosen = installed_name(self.model, names)
+            if chosen is None:
+                chosen = names[0]
+                log.warning(f"Ollama at {url} does not have '{self.model}'; using '{chosen}' instead "
+                            f"(pull '{self.model}' there, or set this provider's model to one it has)")
+            self.model, self.base_url, self.available, self.problem = chosen, url, True, ""
+            os.environ["OLLAMA_URL"] = url
+            log.info(f"Ollama discovered: {self.model} @ {url}")
+            return
+        self.problem = self.problem or f"no Ollama server answered (tried {', '.join(tried)})"
         log.warning(f"Ollama not found — tried: {', '.join(tried)}")
 
     def analyze(self, prompt: str) -> str:
@@ -161,8 +185,7 @@ class _OllamaModelProvider(_OllamaProvider):
             r = requests.get(f"{self.base_url}/api/tags", timeout=3)
             r.raise_for_status()
             names = [m.get("name", "") for m in r.json().get("models", [])]
-            want = model if ":" in model else model + ":latest"
-            if want in names or model in names:
+            if installed_name(model, names) is not None:
                 self.available = True
             else:
                 self.problem = f"model '{model}' is not installed on {self.base_url} (run: ollama pull {model})"

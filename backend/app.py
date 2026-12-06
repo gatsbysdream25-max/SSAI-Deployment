@@ -43,6 +43,8 @@ from routes.settings import settings_bp
 from routes.microsoft import microsoft_bp
 from routes.quarantine import quarantine_bp
 from routes.allowlist import allowlist_bp
+from routes.export import export_bp
+from routes.taxii import taxii_bp
 from routes.login import login_bp, _safe_next      # sign-in routes; _safe_next is re-exported for tests
 import logging
 import os
@@ -94,7 +96,7 @@ def _rate_limited(bucket):
         return len(hits) > _RL_MAX
 
 import auth as _auth
-from request_helpers import _clean_str
+from request_helpers import MAX_ID, _clean_str, json_object
 
 def _check_auth():
     # FIX (2026-08-19): these app.py-level mutating routes (block/resolve/
@@ -240,6 +242,8 @@ app.register_blueprint(node_actions_bp)                            # /api/node/a
 app.register_blueprint(nodes_bp)                                 # /api/node/*, /api/nodes/*, /api/signal*
 app.register_blueprint(login_bp)                                   # /login, /logout, /api/admin/password
 app.register_blueprint(copilot_bp, url_prefix="/api/copilot")      # Copilot lane: sanitized brief only
+app.register_blueprint(export_bp)                                  # /api/export/findings: read-only SIEM feed
+app.register_blueprint(taxii_bp)                                   # /taxii2/: read-only TAXII 2.1 indicators (same key)
 
 
 # ─── Standard endpoints ──────────────────────────────────────────────────────
@@ -478,13 +482,24 @@ def collective_intel():
 
 # ── Remediation actions (added 2026-08-18) ─────────────────────────────────
 def _audit_status_change(action, t, previous):
-    """Resolve/dismiss decide whether a threat is ever alerted on again, so they are audited like a block is."""
+    """Resolve, dismiss and reopen decide whether a threat is ever alerted on again, so they are audited like a block is:
+    which finding, what it was before, and who: the signed-in person, or 'api-key' for a program holding the admin key
+    (the agents hold it too, so a key alone does not say which person). remediation.audit never raises.
+
+    A dismissed or resolved finding also has its block proposals that are still waiting withdrawn (remediation_queue), so
+    nobody approves a block for something a person already judged; the audit line says how many."""
     import remediation
-    try:
-        remediation.audit(_AUDIT_PATH, action=action, threat_id=t.id, previous_status=previous, ok=True,
-                          by=request.remote_addr)
-    except OSError as e:
-        app.logger.warning(f'audit log not writable ({action} threat {t.id}): {e}')
+    who = _auth.approving_person() or 'api-key'
+    withdrawn = 0
+    if t.status in ('dismissed', 'resolved') and previous != t.status:
+        try:
+            import remediation_queue
+            withdrawn = remediation_queue.withdraw_pending(t.id, f'finding {t.status} by {who}')
+        except Exception as e:                       # noqa: BLE001 -- the status change itself has already been saved
+            app.logger.warning('could not withdraw the proposals of finding %s: %s', t.id, e)
+    remediation.audit(_AUDIT_PATH, action=action, threat_id=t.id, threat_type=t.type, previous_status=previous,
+                      status=t.status, ok=True, by=who, ip=_auth.client_ip(),
+                      **({'proposals_withdrawn': withdrawn} if withdrawn else {}))
 
 
 @app.route('/api/threats/<int:threat_id>/resolve', methods=['POST'])
@@ -555,7 +570,8 @@ _NEW_COLUMNS = {           # table -> [(column, SQL type, index name or None)] a
     'threat': [('real_source', 'VARCHAR(500)', 'ix_threat_real_source'),
                ('fingerprint', 'VARCHAR(40)', 'ix_threat_fingerprint'), ('first_seen', 'TIMESTAMP', None),
                ('last_seen', 'TIMESTAMP', None), ('last_reported', 'TIMESTAMP', None),
-               ('times_seen', 'INTEGER', None), ('times_reported', 'INTEGER', None)],
+               ('times_seen', 'INTEGER', None), ('times_reported', 'INTEGER', None),
+               ('fixed_at', 'TIMESTAMP', None), ('returns_after_fix', 'INTEGER', None)],   # watch after a fix (watch.py)
     'node': [('token_hash', 'VARCHAR(64)', 'ix_node_token_hash'), ('token_hint', 'VARCHAR(12)', None),
              ('enrolled_at', 'TIMESTAMP', None), ('revoked_at', 'TIMESTAMP', None),
              ('agent_version', 'VARCHAR(40)', None)],
@@ -586,7 +602,8 @@ def _remediate(threat_id, action, person=None):
     safely (a masked LAN address, a protected domain) is refused with the reason. Every attempt is audited."""
     import remediation
     t = Threat.query.get_or_404(threat_id)
-    who = request.remote_addr
+    # who did it, behind a trusted proxy too (request.remote_addr named the proxy, and an unblock never named the person)
+    who = f"{person or 'key'} @ {_auth.client_ip()}"[:100]
     try:
         target = remediation.classify_target(t.url)
         # never let a block take this box, its gateway, or an operator-designated machine off the network
@@ -597,9 +614,16 @@ def _remediate(threat_id, action, person=None):
             import remediation_queue
             if remediation_queue._never_block(target, _never_block_ips()):
                 raise remediation.TargetError(f"refusing to block {target['value']}: an address inside the organisation")
-            who = f"{person or 'key'} @ {_auth.client_ip()}"[:100]
             remediation.audit_before_acting(_AUDIT_PATH, action='block', stage='intent', threat_id=threat_id, target=target['value'], by=who)
-        detail = remediation.block(target, threat_id) if action == 'block' else remediation.unblock(target)
+        held = []
+        if action == 'unblock':
+            import remediation_queue
+            held = remediation_queue.other_holds(target['kind'], target['value'], threat_id=threat_id)
+        if held:          # this finding's block ends; an automatic or approved block of the same address is not lifted with it
+            detail = (f"this finding is no longer blocked, but {target['value']} stays blocked: also held by {', '.join(held)} "
+                      "(undo those to lift it)")
+        else:
+            detail = remediation.block(target, threat_id) if action == 'block' else remediation.unblock(target)
     except remediation.TargetError as e:
         remediation.audit(_AUDIT_PATH, action=action, threat_id=threat_id, ok=False, error=str(e), by=who)
         return jsonify({'ok': False, 'error': str(e)}), 400
@@ -607,6 +631,11 @@ def _remediate(threat_id, action, person=None):
         remediation.audit(_AUDIT_PATH, action=action, threat_id=threat_id, target=t.url, ok=False, error=str(e), by=who)
         return jsonify({'ok': False, 'error': str(e)}), 502
     t.status = 'blocked' if action == 'block' else 'active'
+    if action == 'unblock':
+        # An approved proposal for this finding ends here too: its timer must not lift a later block of the address again.
+        from models import PendingRemediation
+        for p in PendingRemediation.query.filter_by(threat_id=threat_id, status='approved').all():
+            p.status, p.rolled_back_at = 'rolled_back', datetime.now(timezone.utc)
     db.session.commit()
     remediation.audit(_AUDIT_PATH, action=action, threat_id=threat_id, kind=target['kind'], target=target['value'],
                       ok=True, detail=detail, by=who)
@@ -636,7 +665,7 @@ def block_threat(threat_id):
 def unblock_threat(threat_id):
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
-    return _remediate(threat_id, 'unblock')
+    return _remediate(threat_id, 'unblock', _auth.approving_person())
 
 
 # ── Admin IP identification ─────────────────────────────────────────────────
@@ -739,7 +768,7 @@ def identify_threat(threat_id):
                                   'SwarmSentinel started keeping real addresses, or SSAI_STORE_REAL_ADDRESSES is off). '
                                   'New detections of the same device will be identifiable.'})
     ports = request.args.get('ports') == '1'
-    remediation.audit(_AUDIT_PATH, action='identify', threat_id=threat_id, target=ext[1], ports=ports, by=request.remote_addr)
+    remediation.audit(_AUDIT_PATH, action='identify', threat_id=threat_id, target=ext[1], ports=ports, by=f"{_auth.approving_person() or 'key'} @ {_auth.client_ip()}"[:100])
     out = _identify(ext[0], ext[1], ports)
     out.update(ok=True, identifiable=True, threat_id=threat_id, address_source='recorded real address' if t.real_source else 'threat address')
     return jsonify(out)
@@ -760,7 +789,7 @@ def identify_labels():
     if denied:
         return denied
     try:
-        ids = [int(x) for x in (request.args.get('ids') or '').split(',') if x.strip()][:300]
+        ids = [i for i in (int(x) for x in (request.args.get('ids') or '').split(',')[:300] if x.strip()) if 0 <= i <= MAX_ID]
     except ValueError:
         return jsonify({'ok': False, 'error': 'ids must be numbers separated by commas'}), 400
     rows = Threat.query.filter(Threat.id.in_(ids)).all() if ids else []
@@ -812,7 +841,7 @@ def identify_address():
     if ext is None:
         return jsonify({'ok': False, 'error': 'enter an IP address, a domain or a URL'}), 400
     ports = request.args.get('ports') == '1'
-    remediation.audit(_AUDIT_PATH, action='identify', target=ext[1], ports=ports, by=request.remote_addr)
+    remediation.audit(_AUDIT_PATH, action='identify', target=ext[1], ports=ports, by=f"{_auth.approving_person() or 'key'} @ {_auth.client_ip()}"[:100])
     out = _identify(ext[0], ext[1], ports)
     out['ok'] = True
     return jsonify(out)
@@ -1096,7 +1125,7 @@ def setup_activate():
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     from agents.ai_swarm_agent import PROVIDER_REGISTRY, save_env_key
-    body = request.get_json(silent=True) or {}
+    body = json_object()
     pid  = _clean_str(body.get('provider_id',''), 64)
     key  = body.get('api_key','')
     if not isinstance(key, str):
@@ -1142,14 +1171,17 @@ def setup_enable():
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     from agents.ai_swarm_agent import PROVIDER_REGISTRY, set_provider_enabled, AiSwarmAnalyzer
-    body = request.get_json(silent=True) or {}
+    body = json_object()
     pid = _clean_str(body.get('provider_id', ''), 64)
     enabled = body.get('enabled')
     if not isinstance(enabled, bool):
         return jsonify({'error': 'enabled must be true or false'}), 400
     if not any(p['id'] == pid for p in PROVIDER_REGISTRY):
         return jsonify({'error': f'Unknown provider: {pid}'}), 404
-    set_provider_enabled(pid, enabled)
+    try:
+        set_provider_enabled(pid, enabled)
+    except ValueError as e:                     # a damaged switches file: refuse rather than erase the other choices
+        return jsonify({'error': str(e)}), 409
     _sync_hub_ai()
     reg = next(p for p in AiSwarmAnalyzer.get_provider_registry() if p['id'] == pid)
     return jsonify({'status': 'ok', 'provider_id': pid, 'enabled': reg['enabled'], 'active': reg['active']})
@@ -1192,7 +1224,7 @@ def ai_recheck():
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     from agents import model_config, provider_check, provider_rest
-    pid = _clean_str((request.get_json(silent=True) or {}).get('provider_id', ''), 64)
+    pid = _clean_str(json_object().get('provider_id', ''), 64)
     cfg = model_config.load()
     if pid not in cfg:
         return jsonify({'error': f'Unknown provider: {pid}'}), 404

@@ -40,6 +40,7 @@ ROWS = [
     ('medium', 'active', 900), ('high', 'active', 400), ('critical', 'active', 999),   # ACTIVE medium+: never removed
     ('medium', 'resolved', 400), ('high', 'dismissed', 366), ('medium', 'resolved', 100),   # 2 removed, 1 too new
     ('low', 'active', 31), ('info', 'active', 15),                        # boundary rows (older than the window): removed
+    ('info', 'active', 0),                                                # today's: kept (and the newest row is always kept)
 ]
 EXPECT_REMOVED = {1, 3, 4, 9, 10, 12, 13}
 
@@ -102,9 +103,10 @@ class Retention(unittest.TestCase):
         self.assertEqual(self.ids(bpath)[0], set(range(1, len(ROWS) + 1)))                            # the backup holds everything
 
     def test_active_medium_and_above_are_never_removed_however_old(self):
-        db = build([('medium', 'active', 5000), ('high', 'active', 5000), ('critical', 'active', 5000), ('low', 'active', 5000)])
+        db = build([('medium', 'active', 5000), ('high', 'active', 5000), ('critical', 'active', 5000), ('low', 'active', 5000),
+                    ('low', 'active', 0)])
         run('--db', db, '--apply', '--low-days', '1', '--other-days', '1', '--info-days', '1')
-        self.assertEqual(self.ids(db)[0], {1, 2, 3})
+        self.assertEqual(self.ids(db)[0], {1, 2, 3, 5})
 
     def test_windows_are_tunable(self):
         db = build(ROWS)
@@ -169,6 +171,36 @@ class Retention(unittest.TestCase):
         c = sqlite3.connect(db)
         try:
             self.assertEqual(c.execute('SELECT COUNT(*) FROM threat').fetchone()[0], len(ROWS) - len(EXPECT_REMOVED))
+        finally:
+            c.close()
+
+    def test_a_finding_something_still_blocks_is_kept_however_old(self):
+        """(2026-11-28) A person's block on a low finding, and findings an open proposal or a standing automatic block
+        point to, outlive the window: deleting them left a firewall rule nobody could lift from the dashboard."""
+        db = build([('low', 'blocked', 400), ('info', 'active', 400), ('low', 'active', 400), ('low', 'active', 400),
+                    ('low', 'active', 400), ('low', 'active', 400), ('low', 'active', 0)])
+        c = sqlite3.connect(db)
+        c.executescript("CREATE TABLE pending_remediation (id INTEGER PRIMARY KEY, threat_id INTEGER, status TEXT);"
+                        "CREATE TABLE auto_action (id INTEGER PRIMARY KEY, threat_id INTEGER, status TEXT);"
+                        "INSERT INTO pending_remediation (threat_id, status) VALUES (2, 'approved'), (3, 'rolled_back');"
+                        "INSERT INTO auto_action (threat_id, status) VALUES (4, 'done'), (5, 'undone'), (NULL, 'done');")
+        c.commit()
+        c.close()
+        rc, out = run('--db', db, '--apply')
+        self.assertEqual(rc, 0, out)
+        self.assertIn('3 would be removed', out)
+        self.assertEqual(self.ids(db)[0], {1, 2, 4, 7})
+
+    def test_the_newest_row_is_always_kept_so_no_id_is_ever_handed_out_twice(self):
+        """(2026-11-28) With the newest rows deleted, SQLite gave their ids to the next findings, and everything paging by id
+        (the ledger cursor, a SIEM or TAXII client's after_id) skipped those findings."""
+        db = build([('medium', 'active', 1), ('info', 'active', 400), ('info', 'active', 400), ('info', 'active', 400)])
+        self.assertEqual(run('--db', db, '--apply')[0], 0)
+        self.assertEqual(self.ids(db)[0], {1, 4})
+        c = sqlite3.connect(db)
+        try:
+            c.execute("INSERT INTO threat (url, type, severity, status) VALUES ('new', 't', 'low', 'active')")
+            self.assertEqual(c.execute('SELECT MAX(id) FROM threat').fetchone()[0], 5)    # not 2: no id is reused
         finally:
             c.close()
 

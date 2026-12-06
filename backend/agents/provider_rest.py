@@ -63,11 +63,8 @@ def _load(path: Optional[str] = None) -> Dict[str, dict]:
 
 def _save(resting: Dict[str, dict], path: Optional[str] = None) -> None:
     path = path or _path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"resting": resting}, f, indent=1)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, {"resting": resting}, indent=1)
 
 
 def _next_check(tries: int) -> str:

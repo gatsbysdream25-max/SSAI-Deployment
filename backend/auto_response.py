@@ -106,12 +106,8 @@ def save_policy(raw, who: str, audit_path: str, path: Optional[str] = None) -> d
                           "(Alerts, on this page)")
     remediation.audit_before_acting(audit_path, action="auto-response-policy", by=who, policy=pol)
     path = path or policy_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(pol, f, indent=2)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, pol, mode=0o600, indent=2)
     return pol
 
 
@@ -346,6 +342,8 @@ def _decide(threat, who_kind, audit_path, deps: Deps, policy: dict, now: datetim
         kind, target = tgt["kind"], tgt["value"]
         if kind == "ip" and (remediation_queue.internal_address(target) or target in deps.never_block):
             return None
+        if remediation_queue.other_holds(kind, target):
+            return None                                    # already blocked by a person or an approved proposal
 
     # the machine must confirm it NOW
     facts = {"id": threat.id, "type": threat.type, "url": threat.url, "description": description,
@@ -510,7 +508,12 @@ def _end(row, deps: Deps, status: str, who: str, now=None):
         else:
             row.detail = f"{row.detail or ''} | process gone or changed: nothing resumed".strip(" |")
     else:
-        deps.unblock({"kind": row.kind, "value": row.target})
+        import remediation_queue
+        held = remediation_queue.other_holds(row.kind, row.target, auto_id=row.id)
+        if held:                                            # a person's or an approved block stays: only this action ends
+            row.detail = f"{row.detail or ''} | ended; the block stays, also held by {', '.join(held)}".strip(" |")[:1000]
+        else:
+            deps.unblock({"kind": row.kind, "value": row.target})
     row.status, row.ended_at, row.ended_by = status, now or datetime.now(timezone.utc), who[:100]
 
 

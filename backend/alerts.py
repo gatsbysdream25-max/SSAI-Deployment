@@ -46,12 +46,27 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _own(path: str) -> None:
+    """Give a file written by root (the agents) to the owner of the instance folder (the dashboard's account). The files are
+    owner-only, so one created by root could not be read or acknowledged from the dashboard at all (2026-11-28: the agents
+    now raise alerts too, when an AI voice is down). Nothing to do when not root. Never raises."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    try:
+        st = os.stat(os.path.dirname(os.path.abspath(path)))
+        if st.st_uid != 0:
+            os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+
+
 def _append(event: dict) -> None:
     path = alerts_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(json.dumps(event, default=str) + "\n")
+    _own(path)
 
 
 def _events() -> list:
@@ -143,11 +158,9 @@ def _mark_channel(channel: str, who: str) -> None:
     state = _read_channels()
     state[channel] = {"confirmed_by": str(who)[:100], "confirmed_at": _now()}
     path = channels_path()
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, state, mode=0o600, indent=2)
+    _own(path)
 
 
 def channels() -> dict:
@@ -180,12 +193,9 @@ def _read_undo_failures() -> dict:
 
 def _write_undo_failures(state: dict) -> None:
     path = undo_failures_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=1)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    import atomic_file
+    atomic_file.write_json(path, state, mode=0o600, indent=1)
+    _own(path)
 
 
 def undo_failed(key: str, what: str, error: str, finding: Optional[int] = None) -> Optional[dict]:

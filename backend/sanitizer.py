@@ -98,7 +98,7 @@ _SECRET_VALUE = r"(?!SECRET_\d)(?:\"[^\"]*\"|'[^']*'|[^\s\"'&;,|]+)"
 _SECRET_FORMATS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"      # PEM private key (may be cut off)
     r"|\b(?:sk-(?:ant-|or-v1-|proj-)?[A-Za-z0-9_-]{20,}"                                 # OpenAI / Anthropic / OpenRouter
-    r"|gsk_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{35}"                   # Groq / Hugging Face / Google
+    r"|gsk_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{35}|AQ\.[0-9A-Za-z_-]{30,}"   # Groq / Hugging Face / Google (both key forms)
     r"|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}"  # GitHub / Slack
     r"|AKIA[0-9A-Z]{16}|cfut_[A-Za-z0-9_-]{30,}"                                         # AWS key id / Cloudflare token
     r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})",                 # JWT

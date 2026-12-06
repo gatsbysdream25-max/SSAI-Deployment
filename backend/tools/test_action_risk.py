@@ -429,6 +429,19 @@ class Alerts(Base):
         for p in (alerts.alerts_path(), alerts.channels_path()):
             self.assertEqual(os.stat(p).st_mode & 0o777, 0o600, p)
 
+    def test_a_file_root_writes_is_given_to_the_owner_of_the_instance_folder(self):
+        """(2026-11-28) The agents run as root and now raise alerts too; a root-owned 0600 file locked the dashboard out."""
+        calls = []
+        with mock.patch.object(alerts.os, 'geteuid', lambda: 0, create=True), \
+                mock.patch.object(alerts.os, 'chown', lambda p, u, g: calls.append((p, u, g)), create=True), \
+                mock.patch.object(alerts.os, 'stat', lambda p: types.SimpleNamespace(st_uid=1000, st_gid=1000)):
+            alerts._own(alerts.alerts_path())
+        self.assertEqual(calls, [(alerts.alerts_path(), 1000, 1000)])
+        with mock.patch.object(alerts.os, 'geteuid', lambda: 1000, create=True), \
+                mock.patch.object(alerts.os, 'chown', lambda *a: calls.append(a), create=True):
+            alerts._own(alerts.alerts_path())                                # not root: nothing to change
+        self.assertEqual(len(calls), 1)
+
     def test_an_unwritable_alert_never_raises(self):
         with mock.patch.object(alerts, '_append', side_effect=OSError('disk full')):
             self.assertIsNone(alerts.raise_alert('auto-action', 'x'))

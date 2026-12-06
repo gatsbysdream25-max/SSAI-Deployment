@@ -285,6 +285,22 @@ class Flow(unittest.TestCase):
         again = self.enroll(self.code(node_id='box1'), nodeId='box1').get_json()  # an admin can bring it back with a new code
         self.assertEqual(self.threat(again['token'], type='ssh-login').status_code, 201)
 
+    def test_revoking_closes_the_actions_still_waiting_and_records_who(self):
+        """(2026-11-28) A revoked machine's queued actions showed as 'queued' for good, and the audit named only an address."""
+        import json as _json
+        from models import NodeAction
+        self.node('box2')
+        self.db.session.add_all([NodeAction(node_id='box2', action='defender-scan', status='queued'),
+                                 NodeAction(node_id='box2', action='defender-scan', status='done'),
+                                 NodeAction(node_id='other', action='defender-scan', status='queued')])
+        self.db.session.commit()
+        self.assertEqual(self.admin('post', '/api/nodes/box2/revoke').status_code, 200)
+        got = sorted((a.node_id, a.status, a.result or '') for a in NodeAction.query.all())
+        self.assertEqual(got, [('box2', 'done', ''), ('box2', 'expired', 'the machine was revoked'), ('other', 'queued', '')])
+        with open(self.appmod._AUDIT_PATH, encoding='utf-8') as f:
+            last = [_json.loads(x) for x in f if x.strip() and '"revoke-node"' in x][-1]
+        self.assertEqual((last['actions_cancelled'], last['by'].split(' @ ')[0]), (1, 'key'))
+
     def test_deleting_a_node_removes_it(self):
         n = self.node('box1')
         self.assertEqual(self.c.delete('/api/nodes/box1').status_code, 401)
@@ -307,6 +323,21 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.c.post('/api/node/heartbeat', json={'nodeId': public_id}).status_code, 401)
         self.assertEqual(self.as_node(n['token'], 'post', '/api/node/heartbeat', json={}).status_code, 200)
         self.assertEqual(self.c.post('/api/node/register', json={'hostname': 'evil'}).status_code, 401)   # no free tokens any more
+
+    def test_a_repeated_signal_is_one_finding_and_a_dismissed_one_stays_quiet(self):
+        """/api/signal used to save a new row every time, skipping the finding memory /api/threats/ applies (2026-11-27)."""
+        n = self.node('box1')
+        sig = {'type': 'c2-beacon', 'severity': 'high', 'source': '45.33.32.156:4444', 'ttps': ['T1071']}
+        self.assertEqual(self.as_node(n['token'], 'post', '/api/signal', json=sig).status_code, 201)
+        r = self.as_node(n['token'], 'post', '/api/signal', json=sig)
+        self.assertEqual((r.status_code, r.get_json().get('deduped')), (200, True))
+        row = self.Threat.query.one()
+        self.assertEqual((row.times_seen, row.node_id, row.fingerprint is not None), (2, 'box1', True))
+        row.status = 'dismissed'
+        self.db.session.commit()
+        r = self.as_node(n['token'], 'post', '/api/signal', json=sig)
+        self.assertEqual((r.status_code, r.get_json().get('suppressed')), (200, True))
+        self.assertEqual(self.Threat.query.count(), 1)
 
     # ── upgrade path ──
     def test_migration_adds_columns_and_clears_the_retired_plaintext_tokens(self):

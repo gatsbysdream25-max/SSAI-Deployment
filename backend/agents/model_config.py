@@ -43,19 +43,24 @@ def instance_path() -> str:
 def _read(path: str) -> Dict[str, dict]:
     """Load the 'providers' section of the model config file; a missing or broken file gives {} (and a warning if it is
     broken)."""
+    return _read_checked(path)[0]
+
+
+def _read_checked(path: str):
+    """(providers, damaged): damaged is True for a file that exists but cannot be used."""
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
     except FileNotFoundError:
-        return {}
+        return {}, False
     except (OSError, ValueError) as exc:
         log.warning(f"model config {path} unreadable, ignoring it: {exc}")
-        return {}
+        return {}, True
     providers = doc.get("providers") if isinstance(doc, dict) else None
     if not isinstance(providers, dict):
         log.warning(f"model config {path} has no 'providers' object, ignoring it")
-        return {}
-    return {str(k): v for k, v in providers.items() if isinstance(v, dict)}
+        return {}, True
+    return {str(k): v for k, v in providers.items() if isinstance(v, dict)}, False
 
 
 def _clean(pid: str, raw: dict) -> Optional[dict]:
@@ -101,7 +106,16 @@ def load(default_path: Optional[str] = None, override_path: Optional[str] = None
     if using_defaults and _cache["stamp"] == stamp:
         return _cache["data"]  # type: ignore[return-value]
     merged: Dict[str, dict] = {k: dict(v) for k, v in _read(dp).items()}
-    for pid, over in _read(op).items():
+    overrides, damaged = _read_checked(op)
+    if using_defaults:
+        # (2026-11-29) The override holds this installation's caps, deployment limits and removals, and it is re-read
+        # while the agents run. A typo made while editing it used to drop all of them at once; keep the last good copy.
+        if damaged and isinstance(_cache.get("good_override"), dict):
+            log.warning(f"model config {op} is damaged; keeping the settings it had before until it is fixed")
+            overrides = _cache["good_override"]  # type: ignore[assignment]
+        elif not damaged:
+            _cache["good_override"] = overrides
+    for pid, over in overrides.items():
         if over.get("remove") is True:
             merged.pop(pid, None)
         else:

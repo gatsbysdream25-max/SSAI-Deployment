@@ -314,6 +314,10 @@ class Cli(unittest.TestCase):
             self.assertGreaterEqual(len(pw), 20)
             self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o600)
             self.assertTrue(auth.verify_password(pw))
+            if os.name == 'posix':                       # (2026-11-28) an existing readable file is made owner-only too
+                os.chmod(out, 0o644)
+                self.assertEqual(adminctl.main(['set-password', '--generate', '--out', out]), 0)
+                self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o600)
 
 
 if __name__ == '__main__':

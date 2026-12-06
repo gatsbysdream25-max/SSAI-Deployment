@@ -71,6 +71,18 @@ class Logic(unittest.TestCase):
         self.assertEqual(verifier.family_of('gemini', 'gemini-3.6-flash'), 'google')
         self.assertEqual(verifier.family_of('mystery'), 'mystery')
 
+    def test_short_maker_names_must_start_a_word(self):
+        """(2026-11-29) 'phi' inside 'dolphin' made dolphin-mistral a Microsoft model, a 'different maker' from Mistral."""
+        self.assertEqual(verifier.family_of('ollama-dolphin', 'dolphin-mistral:7b'), 'mistral')
+        self.assertEqual(verifier.family_of('ollama-dolphin', 'dolphin-llama3:8b'), 'meta')
+        self.assertEqual(verifier.family_of('ollama-phi', 'phi4:14b'), 'microsoft')
+        self.assertEqual(verifier.family_of('ollama-phi', 'phi-3-mini'), 'microsoft')
+        self.assertEqual(verifier.family_of('openrouter', 'openai/o3-mini'), 'openai')
+        self.assertEqual(verifier.family_of('openrouter', 'o1'), 'openai')
+        self.assertEqual(verifier.family_of('cf', '@cf/meta/llama-3.1-8b-instruct'), 'meta')
+        self.assertEqual(verifier.family_of('local-x', 'falcon3:10b'), 'local-x')    # no maker known: its own name
+        self.assertEqual(verifier.family_of('grok', 'grok-4'), 'xai')
+
     def test_the_comparison(self):
         self.assertEqual(verifier.compare('malicious', {'verdict': 'Malicious'}), 'confirmed')
         self.assertEqual(verifier.compare('malicious', {'verdict': 'suspicious'}), 'partial')

@@ -195,6 +195,31 @@ class Cache(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertLessEqual(len(cache), 50)
 
+    def test_a_verdict_is_aged_from_when_the_panel_decided_not_from_the_last_re_alert(self):
+        """(2026-11-28) Finding memory moves `timestamp` to now on each re-alert; a week-old benign verdict on a finding that
+        kept re-alerting was seeded as fresh."""
+        now = R._epoch('2026-11-28T12:00:00')
+        week_ago, hour_ago = '2026-11-21T12:00:00+00:00', '2026-11-28T11:00:00+00:00'
+        flow = {'steps': [{'state': 'ingested', 'at': week_ago}, {'state': 'scored', 'at': week_ago}, {'state': 'odd'}]}
+        rows = [
+            {'id': 1, 'url': 'http://stale.example.com/', 'type': 'u', 'timestamp': '2026-11-28T11:59:00',
+             'ai_verdict': {'consensus': cons('benign', flow=flow)}},                          # its flow says a week ago
+            {'id': 2, 'url': 'http://old.example.com/', 'type': 'u', 'timestamp': '2026-11-28T11:59:00',
+             'first_seen': week_ago, 'ai_verdict': {'consensus': cons('benign')}},              # no flow: first seen a week ago
+            {'id': 3, 'url': 'http://fresh.example.com/', 'type': 'u', 'timestamp': '2026-11-28T11:59:00',
+             'first_seen': week_ago, 'ai_verdict': {'consensus': cons('benign', flow={'steps': [{'at': hour_ago}]})}},
+        ]
+        self.assertEqual(R.verdict_epoch(rows[0]), R._epoch(week_ago))
+        self.assertEqual(R.verdict_epoch(rows[1]), R._epoch(week_ago))
+        self.assertEqual(R.verdict_epoch(rows[2]), R._epoch(hour_ago))
+        self.assertEqual(R.verdict_epoch({'timestamp': hour_ago}), R._epoch(hour_ago))       # nothing better: the timestamp
+        self.assertIsNone(R.verdict_epoch('junk'))
+        c = R.RecallCache(clock=lambda: now)
+        c.seed(rows)
+        self.assertIsNone(c.get('http://stale.example.com/'))
+        self.assertIsNone(c.get('http://old.example.com/'))
+        self.assertEqual(c.get('http://fresh.example.com/')['recalled_from'], 3)
+
     def test_epoch_parsing(self):
         self.assertEqual(R._epoch('2026-09-19T00:00:00'), R._epoch('2026-09-19T00:00:00Z'))
         self.assertIsNone(R._epoch('nonsense'))

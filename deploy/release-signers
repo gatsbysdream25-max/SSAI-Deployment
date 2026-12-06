@@ -1,0 +1,15 @@
+# Release signing key(s) for SwarmSentinel updates (OpenSSH "allowed signers" format).
+#
+# While this file lists no key, updates are checked by their published SHA-256 only. Once a key is listed here, an install that
+# has this file refuses any update package that is not signed with that key (deploy/update-package.sh, verify_signature).
+# The installed copy of this file is the trust anchor: a downloaded package can never change which key is trusted for itself.
+#
+# Setting it up (the owner, once, on a machine you trust; keep the private key OFF the servers and out of git):
+#   ssh-keygen -t ed25519 -C ssai-release -f ~/.ssh/ssai-release        # use a passphrase
+#   then add ONE line below, starting with the name ssai-release:
+#   ssai-release namespaces="ssai-release" ssh-ed25519 AAAA...the contents of ~/.ssh/ssai-release.pub...
+# Releases are then signed by deploy/make-release.sh with SSAI_RELEASE_SIGNING_KEY=~/.ssh/ssai-release, which writes
+# swarmsentinel-<version>.tar.gz.sig; attach it to the release beside the package and its .sha256.
+# A first install checks the signature only when told the key: publish the key (or its fingerprint, `ssh-keygen -lf
+# ~/.ssh/ssai-release.pub`) somewhere other than the release page, and install with  get-ssai.sh --signer "ssh-ed25519 AAAA...".
+# Rotating the key: list the new key as a second line in a release signed with the OLD key, then remove the old line later.

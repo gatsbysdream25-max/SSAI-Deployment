@@ -230,6 +230,20 @@ class Actions(unittest.TestCase):
         self.as_node('win-1', '/api/node/actions/poll')
         self.assertEqual(self.NodeAction.query.get(aid).status, 'failed')
 
+    def test_a_result_that_arrives_after_the_action_was_closed_still_counts(self):
+        """(2026-11-28) A PC that was offline when it would have reported: its late report was dropped, so the dashboard said
+        'failed' for a block that was in place, and Undo was refused."""
+        self.sign_in()
+        aid = self.queue('win-1', 'block-ip', {'ip': '203.0.113.9'}).get_json()['action']['id']
+        self.as_node('win-1', '/api/node/actions/poll')
+        self.NodeAction.query.get(aid).sent_at = datetime.now(timezone.utc) - timedelta(minutes=61)
+        self.db.session.commit()
+        self.as_node('win-1', '/api/node/actions/poll')                                  # closed as never reported
+        r = self.as_node('win-1', f'/api/node/actions/{aid}/result', {'ok': True, 'detail': 'rules added'})
+        self.assertEqual(r.get_json()['status'], 'done')
+        self.assertEqual(self.as_node('win-1', f'/api/node/actions/{aid}/result', {'ok': False}).status_code, 404)   # once only
+        self.assertEqual(self.c.post(f'/api/nodes/win-1/actions/{aid}/undo', json={}, headers={'X-CSRF-Token': CSRF}).status_code, 201)
+
     def test_the_history_is_listed_for_the_admin_only(self):
         self.sign_in()
         self.queue('win-1', 'defender-scan')

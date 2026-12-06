@@ -107,6 +107,30 @@ class Logic(unittest.TestCase):
         self.assertEqual(e['checklist'], {'a': True, 'b': False})
         self.assertEqual(e['status'], 'approved')
 
+    def test_a_damaged_override_file_keeps_every_cloud_provider_out(self):
+        """(2026-11-29) A hand-edited override with a typo was read as 'no overrides', silently undoing a REJECTED provider."""
+        d = tempfile.mkdtemp()
+        inst = os.path.join(d, 'provider_approvals.json')
+        with open(inst, 'w') as f:
+            json.dump({'providers': {'groq': {'status': 'rejected'}}}, f)
+        with mock.patch.object(PA, 'instance_path', return_value=inst), \
+                mock.patch.dict(os.environ, {'SSAI_REQUIRE_PROVIDER_APPROVAL': '0'}):
+            PA._cache['key'] = None
+            self.assertFalse(PA.cloud_allowed('groq'))                        # rejected by the operator
+            self.assertEqual(PA.damaged(), [])
+            with open(inst, 'w') as f:
+                f.write('{"providers": {"groq": {"status": "rejected"},}}')     # the stray comma
+            os.utime(inst, (1, 1))                                            # a new mtime, so it is read again
+            self.assertEqual(PA.damaged(), [inst])
+            self.assertEqual(PA.status('groq'), PA.UNREADABLE)
+            self.assertFalse(PA.cloud_allowed('groq'))                        # still out, and so is everyone else
+            self.assertFalse(PA.cloud_allowed('gemini'))
+            self.assertTrue(all(r['status'] == PA.UNREADABLE for r in PA.summary()))
+            os.remove(inst)                                                   # no override file at all is normal
+            self.assertEqual(PA.damaged(), [])
+            self.assertTrue(PA.cloud_allowed('gemini'))
+        PA._cache['key'] = None
+
 
 class PanelGate(unittest.TestCase):
     class Prov:

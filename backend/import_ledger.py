@@ -44,6 +44,33 @@ def parse_ts(value):
     return datetime.now(timezone.utc)
 
 
+def row_fields(e):
+    """The Threat columns for one ledger entry.
+
+    (2026-11-29) detected_by used to keep the entry's original detector ("IntelFeedAgent", "threatfox" ...), so a row rebuilt
+    from the public ledger looked exactly like this hub's own threat-feed hit, and local_evidence counted it as local proof
+    ("verified"): the level an automatic action needs. It is now "<original>@ledger-import": the original name stays
+    readable, '@' marks it as reported from elsewhere, and local_evidence never counts ledger-import rows as proof."""
+    desc = e.get('description', '')
+    desc = desc if isinstance(desc, str) else str(desc)
+    times = e.get('times_seen', 1)
+    if isinstance(times, int) and not isinstance(times, bool) and times > 1:
+        desc = f'{desc} [ledger: seen {times}x, ' \
+               f'{e.get("first_seen", "?")} → {e.get("last_seen", "?")}]'
+    original = str(e.get('detected_by') or '').replace('@', ' ').strip()[:80]
+    return dict(
+        url=str(e.get('url') or '')[:500],
+        type=str(e.get('type') or 'unknown')[:100],
+        severity=normalize_severity(e.get('severity')),
+        description=desc,
+        detected_by=f'{original}@ledger-import' if original else 'ledger-import',
+        node_id='ledger-import',
+        status='active',
+        timestamp=parse_ts(e.get('last_seen') or e.get('first_seen')),
+        ai_analyzed=False,
+    )
+
+
 def main():
     """One-off import of the threat ledger file (known_threats.json) into the database.
     It refuses to run on a database that already has threats unless --force is given, to avoid duplicating a live database.
@@ -68,22 +95,7 @@ def main():
         for e in entries:
             if not isinstance(e, dict):
                 continue
-            desc = e.get('description', '')
-            times = e.get('times_seen', 1)
-            if times and times > 1:
-                desc = f'{desc} [ledger: seen {times}x, ' \
-                       f'{e.get("first_seen", "?")} → {e.get("last_seen", "?")}]'
-            db.session.add(Threat(
-                url=(e.get('url') or '')[:500],
-                type=(e.get('type') or 'unknown')[:100],
-                severity=normalize_severity(e.get('severity')),
-                description=desc,
-                detected_by=(e.get('detected_by') or 'ledger-import')[:100],
-                node_id='ledger-import',
-                status='active',
-                timestamp=parse_ts(e.get('last_seen') or e.get('first_seen')),
-                ai_analyzed=False,
-            ))
+            db.session.add(Threat(**row_fields(e)))
             imported += 1
             if imported % 1000 == 0:
                 db.session.commit()

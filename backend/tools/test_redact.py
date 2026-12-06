@@ -38,7 +38,8 @@ class Redact(unittest.TestCase):
             self.gone(text, secret)
 
     def test_well_known_key_formats_anywhere(self):
-        for k in ('gsk_' + 'a' * 40, 'sk-ant-api03-' + 'b' * 30, 'hf_' + 'c' * 34, 'ghp_' + 'd' * 36, 'ssn_' + 'e' * 43, 'AIza' + 'f' * 35):
+        for k in ('gsk_' + 'a' * 40, 'sk-ant-api03-' + 'b' * 30, 'hf_' + 'c' * 34, 'ghp_' + 'd' * 36, 'ssn_' + 'e' * 43, 'AIza' + 'f' * 35,
+                  'AQ.Ab8' + 'g' * 44):                                         # Google's newer key form (2026-11-28)
             self.gone(f'provider said no for {k} again', k)
 
     def test_exact_values_of_secret_looking_environment_variables(self):

@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import tempfile
+import threading
 from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional
 
@@ -376,20 +378,57 @@ def _p_classify():
 
 
 # ── runner ───────────────────────────────────────────────────────────────────
-def run_all(only: Optional[List[str]] = None) -> List[dict]:
-    """Run every probe; never raises. One result dict per probe."""
+class _MuteThread(logging.Filter):
+    """Drops log records made by one thread. The probes break things on purpose (an unwritable audit file, a malformed
+    AI answer), and the code under test logs those as real warnings and errors; muted, they no longer show up in the
+    journal and Loki as an ERROR every 6 hours. Other threads (the other agents) log as usual meanwhile. The probe's
+    result still says what happened."""
+
+    def __init__(self, thread_id: int):
+        super().__init__()
+        self.thread_id = thread_id
+        self.muted = 0
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.thread == self.thread_id:
+            self.muted += 1
+            return False
+        return True
+
+
+def _all_handlers() -> List[logging.Handler]:
+    """Every handler a record can reach: the root logger's and any attached to a named logger."""
+    found = list(logging.getLogger().handlers)
+    for lg in list(logging.Logger.manager.loggerDict.values()):
+        for h in getattr(lg, "handlers", []) or []:
+            if h not in found:
+                found.append(h)
+    return found
+
+
+def run_all(only: Optional[List[str]] = None, mute_logs: bool = True) -> List[dict]:
+    """Run every probe; never raises. One result dict per probe. With mute_logs, what the probed code logs from this
+    thread while the probes run is dropped (see _MuteThread)."""
     results = []
-    for name, category, fn in PROBES:
-        if only and name not in only:
-            continue
-        started = datetime.now(timezone.utc)
-        try:
-            status, detail = fn()
-        except Exception as e:                               # noqa: BLE001 -- a crashing probe is itself a finding
-            status, detail = FAIL, f"probe crashed: {type(e).__name__}: {e}"
-        results.append({"probe": name, "category": category, "status": status, "detail": str(detail)[:400],
-                        "ts": started.isoformat(timespec="seconds"),
-                        "ms": int((datetime.now(timezone.utc) - started).total_seconds() * 1000)})
+    mute = _MuteThread(threading.get_ident()) if mute_logs else None
+    handlers = _all_handlers() if mute else []
+    for h in handlers:
+        h.addFilter(mute)
+    try:
+        for name, category, fn in PROBES:
+            if only and name not in only:
+                continue
+            started = datetime.now(timezone.utc)
+            try:
+                status, detail = fn()
+            except Exception as e:                           # noqa: BLE001 -- a crashing probe is itself a finding
+                status, detail = FAIL, f"probe crashed: {type(e).__name__}: {e}"
+            results.append({"probe": name, "category": category, "status": status, "detail": str(detail)[:400],
+                            "ts": started.isoformat(timespec="seconds"),
+                            "ms": int((datetime.now(timezone.utc) - started).total_seconds() * 1000)})
+    finally:
+        for h in handlers:
+            h.removeFilter(mute)
     return results
 
 

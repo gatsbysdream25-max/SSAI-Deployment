@@ -81,12 +81,19 @@ def _never_block(target, never_block_ips):
 def propose(threat, consensus, never_block_ips=frozenset(), audit_path=None):
     """Queue a block proposal for a finding if the verdict is strong enough and the target is safe to block; returns the
     new row, or None if nothing was queued."""
+    if (threat.status or "active") != "active":
+        # The verdict arrives minutes after the finding. If a person dismissed or resolved it meanwhile, a proposal (and,
+        # with a matching autonomy grant, an automatic block) would act against their decision (2026-11-28); a blocked
+        # finding is already blocked.
+        return None
     try:
         target = remediation.classify_target(threat.url)
     except remediation.TargetError:
         return None
     if _never_block(target, never_block_ips):
         return None
+    if other_holds(target["kind"], target["value"]):
+        return None                            # already blocked by a person, an approved proposal or an automatic action
     import autonomy
     grant, _ = autonomy.matching_grant(threat, consensus, target) if isinstance(consensus, dict) else (None, "")
     if not eligible(consensus, any_severity=grant is not None):
@@ -184,6 +191,55 @@ def reject_proposal(row_id, decided_by):
     return row
 
 
+def withdraw_pending(threat_id, why):
+    """A person dismissed or resolved the finding: its proposals still waiting for approval are withdrawn (recorded as
+    rejected, `decided_by` saying why). Before, they stayed in the queue for up to three days, and approving one, from the
+    dashboard or Teams, blocked the address of a finding a person had already called harmless and turned it 'blocked'.
+    Returns how many were withdrawn."""
+    n = (PendingRemediation.query
+         .filter(PendingRemediation.threat_id == threat_id, PendingRemediation.status == "pending")
+         .update({"status": "rejected", "decided_at": datetime.now(timezone.utc), "decided_by": str(why)[:100]},
+                 synchronize_session=False))
+    db.session.commit()
+    return n
+
+
+def other_holds(kind, value, auto_id=None, proposal_id=None, threat_id=None):
+    """Who else still keeps this address or domain blocked, as short descriptions ([] when nobody does).
+
+    Three things block: a person on the dashboard (the finding's status becomes 'blocked', with no time limit), an approved
+    proposal, and an automatic action. They share one firewall rule or Pi-hole entry, and lifting it lifts all of them. So
+    when one of them ends (time limit, Undo), the rule is removed only if no other one still holds it; the skip_* ids name the
+    one that is ending. (Before 2026-11-27 a 24-hour automatic block lifted a person's permanent block when it expired.)"""
+    from models import AutoAction
+    holds = []
+    q = AutoAction.query.filter(AutoAction.kind == kind, AutoAction.target == value, AutoAction.status == "done")
+    if auto_id is not None:
+        q = q.filter(AutoAction.id != auto_id)
+    holds += [f"automatic action {r.id}" for r in q.limit(5).all()]
+    q = PendingRemediation.query.filter(PendingRemediation.kind == kind, PendingRemediation.target == value,
+                                        PendingRemediation.status.in_(("approved", "approving")))
+    if proposal_id is not None:
+        q = q.filter(PendingRemediation.id != proposal_id)
+    if threat_id is not None:                              # the ending finding's own proposal ends with it
+        q = q.filter(PendingRemediation.threat_id != threat_id)
+    rows = q.limit(5).all()
+    holds += [f"approved proposal {r.id}" for r in rows]
+    by_proposal = {r.threat_id for r in rows}
+    for t in Threat.query.filter(Threat.status == "blocked").limit(1000).all():
+        if t.id == threat_id or t.id in by_proposal:       # the ending one's own finding; a proposal already counted
+            continue
+        for text in (t.url, t.real_source):
+            try:
+                tgt = remediation.classify_target(text or "")
+            except remediation.TargetError:
+                continue
+            if (tgt["kind"], tgt["value"]) == (kind, value):
+                holds.append(f"finding {t.id} (blocked by a person)")
+                break
+    return holds
+
+
 def sweep(pihole=None, run=None, audit_path=None):
     """Housekeeping: free proposals stuck mid-approval, expire old unanswered ones, and undo approved blocks whose time
     is up. Returns counts and any errors."""
@@ -224,7 +280,11 @@ def sweep(pihole=None, run=None, audit_path=None):
     for row in due:
         target = {"kind": row.kind, "value": row.target}
         try:
-            detail = remediation.unblock(target, **kwargs)
+            held = other_holds(row.kind, row.target, proposal_id=row.id, threat_id=row.threat_id)
+            if held:
+                detail = "time limit reached; the block stays, because it is also held by " + ", ".join(held)
+            else:
+                detail = remediation.unblock(target, **kwargs)
         except remediation.RemediationError as e:
             errors.append("{}:{} (proposal {}): {}".format(row.kind, row.target, row.id, e))
             if audit_path:

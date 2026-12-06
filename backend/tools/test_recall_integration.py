@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # SAFETY: point every import of ssai_config/app at a throwaway database BEFORE anything imports them. These tests
 # delete rows, so they must never see the real swarmsentinel.db.
@@ -173,6 +173,20 @@ class Endpoint(unittest.TestCase):
         self.add('http://b.example.com/', 'u', None)
         self.assertEqual([r['url'] for r in self.get()], ['http://a.example.com/'])
         self.assertEqual(self.get(limit='junk')[0]['url'], 'http://a.example.com/')
+
+    def test_a_re_alerted_finding_does_not_make_its_old_verdict_fresh(self):
+        """(2026-11-28) The finding's timestamp is its last re-alert; the verdict's age comes from the verdict itself."""
+        tid = self.add('http://noisy.example.com/', 'u', cons('benign'))                     # re-alerted a minute ago
+        row = self.db.session.get(self.Threat, tid)
+        row.first_seen = (datetime.now(timezone.utc) - timedelta(days=7)).replace(tzinfo=None)
+        self.db.session.commit()
+        self.assertFalse(self.get(url='http://noisy.example.com/', category='u')['found'])
+        hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        row.ai_verdict = json.dumps({'consensus': cons('benign', flow={'steps': [{'state': 'scored', 'at': hour_ago}]})})
+        self.db.session.commit()
+        body = self.get(url='http://noisy.example.com/', category='u')
+        self.assertTrue(body['found'])
+        self.assertAlmostEqual(R._epoch(body['timestamp']), R._epoch(hour_ago), places=3)   # the agent ages its copy by this
 
     def test_bad_input_is_handled(self):
         self.assertFalse(self.get(url='x' * 3000, category='u')['found'])

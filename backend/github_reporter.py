@@ -46,6 +46,7 @@ GIT_EMAIL   = 'swarmsentinel@local.host'
 
 SEVERITY_RANK = {'info': 0, 'low': 1, 'medium': 2, 'high': 3, 'critical': 4}
 
+os.makedirs(os.path.join(REPO, 'logs'), exist_ok=True)       # a fresh data folder has none yet (the handler below opens at import)
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [github-reporter] %(levelname)s %(message)s',

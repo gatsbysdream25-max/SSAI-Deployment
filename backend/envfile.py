@@ -106,3 +106,17 @@ def set_values(path, updates):
             if k not in seen:
                 out.append(f'{k}={v}\n')
         _write_atomic(path, ''.join(out))
+
+
+def remove_keys(path, keys):
+    """Delete every KEY=... line for these keys, under the same lock as set_values() (the Microsoft settings' "clear"
+    rewrote the file without it, so a save at the same moment could be lost). Comments and other lines are kept."""
+    keys = set(keys)
+    with _locked(path):
+        try:
+            with open(path, encoding='utf-8') as f:
+                lines = f.read().splitlines()
+        except FileNotFoundError:
+            return
+        kept = [ln for ln in lines if ln.split('=', 1)[0].strip() not in keys]
+        _write_atomic(path, '\n'.join(kept) + ('\n' if kept else ''))

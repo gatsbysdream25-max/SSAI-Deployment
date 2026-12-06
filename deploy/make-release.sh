@@ -8,7 +8,8 @@
 #   deploy/make-release.sh --out /tmp/x    somewhere else
 #   deploy/make-release.sh --version v0.4.0   name the version (use the same text as the GitHub release tag: installs compare it)
 #
-# Prints the package path and its SHA-256 (also written next to it). Install on a fresh machine:
+# Prints the package path and its SHA-256 (also written next to it), and signs it with SSAI_RELEASE_SIGNING_KEY when set
+# (required once deploy/release-signers lists a key). Install on a fresh machine:
 #   tar xzf swarmsentinel-<version>.tar.gz && cd SwarmSentinel && sudo deploy/install.sh
 set -euo pipefail
 REF=HEAD OUT="" NAME=""
@@ -17,7 +18,7 @@ while [ $# -gt 0 ]; do
     --ref) REF="${2:-}"; shift 2 ;;
     --out) OUT="${2:-}"; shift 2 ;;
     --version) NAME="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -49,6 +50,27 @@ fi
 ( cd "$OUT" && sha256sum "$(basename "$PKG")" > "$(basename "$PKG").sha256" )
 echo "$PKG"
 cat "$PKG.sha256"
+# Signing. Once deploy/release-signers lists a key, installs refuse an unsigned package (update-package.sh verify_signature), so a
+# release built from such a commit must be signed: SSAI_RELEASE_SIGNING_KEY=<private key file> writes <package>.sig.
+signers_listed=0
+if git show "$REF:deploy/release-signers" > "$tmp/release-signers" 2>/dev/null && grep -qvE '^[[:space:]]*(#|$)' "$tmp/release-signers"; then
+  signers_listed=1
+fi
+rm -f "$PKG.sig"
+if [ -n "${SSAI_RELEASE_SIGNING_KEY:-}" ]; then
+  ssh-keygen -Y sign -f "$SSAI_RELEASE_SIGNING_KEY" -n ssai-release "$PKG" >/dev/null
+  if [ "$signers_listed" = 1 ] && ! ssh-keygen -Y verify -f "$tmp/release-signers" -I ssai-release -n ssai-release \
+       -s "$PKG.sig" < "$PKG" >/dev/null 2>&1; then
+    rm -f "$PKG" "$PKG.sha256" "$PKG.sig"
+    echo "refusing: the signing key is not the one deploy/release-signers lists, so installs would refuse this package" >&2
+    exit 1
+  fi
+  echo "$PKG.sig"
+elif [ "$signers_listed" = 1 ]; then
+  rm -f "$PKG" "$PKG.sha256"
+  echo "refusing: deploy/release-signers lists a key, so installs refuse unsigned packages; set SSAI_RELEASE_SIGNING_KEY" >&2
+  exit 1
+fi
 # The one-line installer is attached to every release beside the package (people run it before they have anything else).
 git -C "$REPO" show "$REF:deploy/get-ssai.sh" > "$OUT/get-ssai.sh"
 echo "$OUT/get-ssai.sh"

@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 from sqlalchemy import or_
 
 from auth import identity, is_admin, node_rate_limited
+from request_helpers import MAX_ID, id_arg, int_arg
 import findings
 
+import watch
 threats_bp = Blueprint('threats', __name__)
 
 
@@ -15,6 +17,7 @@ def _check_auth():
     return is_admin()
 
 _VALID_SEVERITIES = {'info', 'low', 'medium', 'high', 'critical'}
+_VALID_STATUSES = {'active', 'resolved', 'dismissed', 'blocked'}
 # Findings another trusted service has ALREADY dealt with (2026-11-18). A report saying so is stored as low and resolved: a
 # record, not an alert, and no AI vote. Only these exact pairs; anything else in `handled_by` is ignored.
 HANDLED_ELSEWHERE = {('phishing-email', 'gmail-spam'): "Gmail's spam filter"}
@@ -71,14 +74,8 @@ def get_threats():
     # Default limit 200; callers pass ?limit=N&offset=M.
     # Also support optional ?severity= and ?unanalyzed=true filters so AI agents
     # can fetch only what they need (fix #13 — avoids massive client-side filtering).
-    try:
-        limit = min(int(request.args.get('limit', 200)), 1000)
-    except (TypeError, ValueError):
-        limit = 200
-    try:
-        offset = max(0, int(request.args.get('offset', 0)))
-    except (TypeError, ValueError):
-        offset = 0
+    limit = int_arg('limit', 200, 1, 1000)
+    offset = int_arg('offset', 0, 0, MAX_ID)
 
     q = Threat.query
 
@@ -112,10 +109,7 @@ def recall_verdicts():
     from agents import recall
     url = (request.args.get('url') or '').strip()
     if not url:
-        try:
-            limit = max(1, min(int(request.args.get('limit', 500)), 1000))
-        except (TypeError, ValueError):
-            limit = 500
+        limit = int_arg('limit', 500, 1, 1000)
         rows = (Threat.query.filter(Threat.ai_verdict.like('%"consensus"%'))
                 .order_by(Threat.timestamp.desc()).limit(limit).all())
         return jsonify([t.to_dict() for t in rows])
@@ -127,19 +121,17 @@ def recall_verdicts():
     q = Threat.query.filter(Threat.url.in_(cands), Threat.ai_verdict.like('%"consensus"%'))
     if recall.is_scoped(url):
         q = q.filter(Threat.type == category)
-    try:
-        exclude_id = int(request.args.get('exclude_id', ''))
-    except ValueError:
-        exclude_id = None
+    exclude_id = id_arg('exclude_id')
     if exclude_id is not None:
         q = q.filter(Threat.id != exclude_id)
     now = time.time()
     for t in q.order_by(Threat.timestamp.desc()).limit(10).all():
         row = t.to_dict()
         c = recall.consensus_of(row)
-        at = recall._epoch(row.get('timestamp'))
+        at = recall.verdict_epoch(row, c)               # when the panel decided, not when the finding last re-alerted
         if c is not None and at is not None and now - at <= recall.ttl_seconds(c.get('consensus_verdict')):
-            return jsonify({'found': True, 'consensus': c, 'threat_id': t.id, 'timestamp': row['timestamp']})
+            return jsonify({'found': True, 'consensus': c, 'threat_id': t.id,
+                            'timestamp': datetime.fromtimestamp(at, timezone.utc).isoformat()})   # the agent ages its copy by this
     return jsonify({'found': False})
 
 
@@ -176,10 +168,9 @@ def related_findings():
     if not cands:                                        # empty, oversized or masked: nothing to match on
         return jsonify([])
     q = Threat.query.filter(Threat.url.in_(cands), Threat.timestamp >= datetime.now(timezone.utc) - timedelta(days=30))
-    try:
-        q = q.filter(Threat.id != int(request.args.get('exclude_id', '')))
-    except ValueError:
-        pass
+    exclude_id = id_arg('exclude_id')
+    if exclude_id is not None:
+        q = q.filter(Threat.id != exclude_id)
     rows = q.order_by(Threat.timestamp.desc()).limit(25).all()
     return jsonify([{'id': t.id, 'type': t.type, 'detected_by': t.detected_by, 'severity': t.severity,
                      'times_seen': t.times_seen, 'status': t.status,
@@ -241,10 +232,37 @@ def _record_repeat(existing, threat, now):
         if decision['realert']:
             out['message'] = findings.still_active(existing, now)
         return jsonify(out), 200
-    if existing.status in ('dismissed', 'resolved'):
-        findings.sighted(existing, now)                  # the operator already acted: quiet, but keep counting
+    if existing.status in ('dismissed', 'resolved', 'blocked'):
+        # The operator already acted: quiet, but keep counting. A blocked finding used to fall through and become a NEW
+        # active finding for an address that was already blocked. A dismissed or resolved one comes back only when it is
+        # now more severe than what the person decided about (findings.reopen_escalated).
+        previous = existing.status
+        if findings.reopen_escalated(existing, threat.severity, now):
+            db.session.commit()
+            from app import _AUDIT_PATH
+            import remediation
+            remediation.audit(_AUDIT_PATH, action='reopen', threat_id=existing.id, threat_type=existing.type,
+                              previous_status=previous, status='active', severity=existing.severity, ok=True,
+                              by='escalation', ip=None)
+            return jsonify({'success': True, 'threat': existing.to_dict(), 'deduped': True, 'realert': True,
+                            'reason': 'escalated', 'reopened_from': previous,
+                            'message': f'Reopened: it was {previous} as a milder finding and is now {existing.severity}'}), 200
+        if previous in watch.FIXED:
+            # Watch after a fix (watch.py): count a return while the watch lasts; a resolved finding that keeps coming back
+            # is put back in front of a person. A blocked one is only counted: its block is still doing the work.
+            seen_again = watch.came_back(existing, now)
+            if seen_again['action'] == 'reopened':
+                db.session.commit()
+                from app import _AUDIT_PATH
+                import remediation
+                remediation.audit(_AUDIT_PATH, action='reopen', threat_id=existing.id, threat_type=existing.type,
+                                  previous_status=previous, status='active', severity=existing.severity, ok=True,
+                                  by='watch', returns_after_fix=seen_again['returns'], ip=None)
+                return jsonify({'success': True, 'threat': existing.to_dict(), 'deduped': True, 'realert': True,
+                                'reason': 'came-back', 'reopened_from': previous,
+                                'message': f"Reopened: it came back {seen_again['returns']} times after it was marked fixed"}), 200
         db.session.commit()
-        return jsonify({'success': True, 'suppressed': True, 'reason': existing.status}), 200
+        return jsonify({'success': True, 'suppressed': True, 'reason': previous}), 200
     return None
 
 
@@ -262,13 +280,19 @@ def submit_threat():
     if who.kind == 'node' and node_rate_limited(who.node):
         return jsonify({'error': 'rate limited'}), 429
     data = request.get_json()
-    if not data:
-        return jsonify({'error': 'JSON body required'}), 400
+    if not isinstance(data, dict) or not data:      # a JSON list or string used to reach data.get() and fail with a 500
+        return jsonify({'error': 'JSON object required'}), 400
     threat = _threat_from_data(data)
     if who.kind == 'node':
         threat.node_id = who.node.node_id      # a node speaks only for itself, whatever the request claims
         threat.detected_by = f"{(threat.detected_by or 'node')[:60]}@{who.node.node_id}"[:100]     # the hub, not the node, says who reported
+    return ingest(threat, who)
 
+
+def ingest(threat, who):
+    """Store one reported finding: the path every report takes (here and the older /api/signal in nodes.py). A repeat of a
+    known finding is merged into it (200), a repeat of a dismissed or resolved one stays suppressed (200), anything else is
+    saved (201) and offered to the automatic response."""
     now = datetime.now(timezone.utc)
     existing = _find_existing(threat)
     if existing:
@@ -305,8 +329,11 @@ def reopen_threat(id):
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     threat = Threat.query.get_or_404(id)
-    threat.status = 'active'
+    previous, threat.status = threat.status, 'active'
     db.session.commit()
+    if previous != 'active':
+        from app import _audit_status_change
+        _audit_status_change('reopen', threat, previous)
     return jsonify(threat.to_dict())
 
 @threats_bp.route('/collective', methods=['GET'])
@@ -325,10 +352,15 @@ def update_threat(id):
     if not _check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     threat = Threat.query.get_or_404(id)
-    data = request.get_json()
-    if not data:
-        return jsonify({'error': 'JSON body required'}), 400
-    threat.status = data.get('status', threat.status)
+    data = request.get_json(silent=True)
+    if not data or not isinstance(data, dict):
+        return jsonify({'error': 'JSON object required'}), 400
+    previous = threat.status
+    if 'status' in data:
+        # Any text used to be stored, and a finding with an unknown status drops out of every view (and dedup) for good.
+        if not isinstance(data['status'], str) or data['status'] not in _VALID_STATUSES:   # a list is not hashable: a 500
+            return jsonify({'error': f"status must be one of {', '.join(sorted(_VALID_STATUSES))}"}), 400
+        threat.status = data['status']
     # FIX #7: allow external callers (AI agents) to mark a threat as analyzed
     # and store the verdict JSON in ai_verdict.
     if 'ai_analyzed' in data:
@@ -337,14 +369,22 @@ def update_threat(id):
     if 'ai_verdict' in data:
         import json as _j
         verdict_data = data['ai_verdict']
+        if not isinstance(verdict_data, (dict, str, type(None))):   # a list or number could not be stored (a 500)
+            return jsonify({'error': 'ai_verdict must be a JSON object'}), 400
         if isinstance(verdict_data, dict) and isinstance(verdict_data.get('consensus'), dict):
             import action_risk                     # each vote's model family, from this hub's registry (Week 3 record)
             action_risk.annotate(verdict_data['consensus'])
-        threat.ai_verdict  = _j.dumps(verdict_data) if isinstance(verdict_data, dict) else verdict_data
+        try:                                       # NaN/Infinity parse here but break the dashboard's JSON.parse later
+            threat.ai_verdict = _j.dumps(verdict_data, allow_nan=False) if isinstance(verdict_data, dict) else verdict_data
+        except ValueError:
+            return jsonify({'error': 'ai_verdict must not contain NaN or Infinity'}), 400
         threat.ai_analyzed = True
         if isinstance(verdict_data, dict):
             consensus = verdict_data.get('consensus')
     db.session.commit()
+    if threat.status != previous:                  # the same record the resolve/dismiss buttons leave
+        from app import _audit_status_change
+        _audit_status_change('status-change', threat, previous)
     # A fresh high-confidence "malicious" consensus proposes a block/sinkhole for an operator to
     # approve or reject; it never acts on its own. See remediation_queue.py.
     if consensus is not None:

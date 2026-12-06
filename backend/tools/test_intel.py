@@ -109,6 +109,31 @@ class Matching(unittest.TestCase):
         for d in ('example.net', 'good.example.net', 'notbad.example.net', 'net', '', None, 'bad.example.net.evil.org'):
             self.assertIsNone(self.s.match_domain(d), d)
 
+    def test_public_dns_resolvers_never_match_even_if_a_feed_lists_them(self):
+        """2026-11-27: a mistaken or tampered feed listing 8.8.8.8 would raise a finding and, with automatic blocking on,
+        could block the resolver and cut DNS for the whole network."""
+        tag = {'source': 'feodo', 'malware': 'x', 'threat': 'botnet_cc'}
+        self.s = I.IntelStore(ttl=1000, max_entries=50, clock=self.clock)
+        self.s.add_many([('ip', '8.8.8.8', tag), ('endpoint', '1.1.1.1:53', tag), ('ip', '2620:fe::fe', tag),
+                         ('ip', '50.16.16.211', tag)])
+        self.assertIsNone(self.s.match_ip('8.8.8.8', 53))
+        self.assertIsNone(self.s.match_ip('1.1.1.1', 53))
+        self.assertEqual(self.s.endpoints_for('1.1.1.1'), [])
+        self.assertIsNone(self.s.match_ip('2620:00fe::00fe'))                 # however the address is written
+        self.assertIsNotNone(self.s.match_ip('50.16.16.211'))                 # ordinary listings still match
+
+    def test_own_addresses_and_ranges_can_be_added(self):
+        self.assertIsNotNone(self.s.match_ip('50.16.16.211'))
+        os.environ['INTEL_ALLOWLIST_IPS'] = 'not-an-ip, 50.16.16.208/28'       # a bad entry is skipped, the rest applies
+        try:
+            self.assertIsNone(self.s.match_ip('50.16.16.211'))
+            self.assertTrue(I.ip_allowlisted('50.16.16.223'))
+            self.assertFalse(I.ip_allowlisted('50.16.16.224'))
+        finally:
+            del os.environ['INTEL_ALLOWLIST_IPS']
+        self.assertIsNotNone(self.s.match_ip('50.16.16.211'))                  # the change takes effect without a restart
+        self.assertFalse(I.ip_allowlisted('garbage'))
+
     def test_allowlist_wins_even_if_a_feed_lists_it(self):
         self.s.add_many([('domain', 'googleapis.com', {'source': 'threatfox', 'malware': 'x', 'threat': 'payload_delivery'})])
         self.assertIsNone(self.s.match_domain('storage.googleapis.com'))

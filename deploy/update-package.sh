@@ -9,6 +9,7 @@
 #
 # Safety, in order:
 #   - the download must come over https and its SHA-256 must match the checksum file published with it;
+#   - if deploy/release-signers lists a key, the package must carry a valid signature made with it (see verify_signature);
 #   - the package must look like SwarmSentinel and must carry the version it claims (an old package cannot be replayed);
 #   - the current version is saved first (.update-backup.tar.gz) and restored if the tests or the restart fail;
 #   - settings, the database, keys and logs (backend/instance, .env, logs, the virtualenv) are never touched.
@@ -46,7 +47,7 @@ parse_arguments() {
 find_release() {
   local info line_name line_value
   info="$("$PY" "$SCRIPT_DIR/backend/agents/release_check.py" "$REPO")" || die "$(printf '%s' "$info" | sed -n 's/^error //p')"
-  INSTALLED="" LATEST="" PACKAGE_URL="" CHECKSUM_URL="" AVAILABLE=no
+  INSTALLED="" LATEST="" PACKAGE_URL="" CHECKSUM_URL="" SIGNATURE_URL="" AVAILABLE=no
   while read -r line_name line_value; do
     case "$line_name" in
       installed) INSTALLED="$line_value" ;;
@@ -54,6 +55,7 @@ find_release() {
       available) AVAILABLE="$line_value" ;;
       package_url) PACKAGE_URL="$line_value" ;;
       checksum_url) CHECKSUM_URL="$line_value" ;;
+      signature_url) SIGNATURE_URL="$line_value" ;;
     esac
   done <<< "$info"
   if [ "$AVAILABLE" != yes ]; then log "already up to date ($INSTALLED)"; return 1; fi
@@ -86,6 +88,27 @@ download_and_check() {
   actual="$(sha256sum "$WORK/package.tar.gz" | awk '{print $1}')"
   [ -n "$expected" ] && [ "$expected" = "$actual" ] || die "the downloaded package does not match its published checksum; nothing was changed"
   log "checksum matches"
+}
+
+# verify_signature: when this install lists a release signing key (deploy/release-signers, in OpenSSH allowed_signers form), the
+# package must carry a valid signature made with it, or nothing changes. The checksum above only proves the download matches what
+# was published; the signature proves the owner of the signing key published it, so a taken-over release page cannot ship code.
+# The key list is read from the copy ALREADY INSTALLED, never from the download. No key listed: checksum only, as before.
+release_signers_listed() {
+  [ -f "$1" ] && grep -qvE '^[[:space:]]*(#|$)' "$1"
+}
+verify_signature() {
+  local signers="$REPO/deploy/release-signers"
+  if ! release_signers_listed "$signers"; then
+    log "release signing is not set up on this install (no key in deploy/release-signers): checked by checksum only"
+    return 0
+  fi
+  command -v ssh-keygen >/dev/null || die "this install requires signed releases but ssh-keygen (OpenSSH) is not installed; nothing was changed"
+  [ -n "$SIGNATURE_URL" ] || die "this install requires signed releases and $LATEST has no signature attached; nothing was changed"
+  fetch_file "$SIGNATURE_URL" "$WORK/package.sig" 60 || die "download of the signature failed; nothing was changed"
+  ssh-keygen -Y verify -f "$signers" -I ssai-release -n ssai-release -s "$WORK/package.sig" < "$WORK/package.tar.gz" >/dev/null 2>&1 \
+    || die "the package's signature is not valid for the key in deploy/release-signers; nothing was changed"
+  log "signature valid (signed with the release key)"
 }
 
 # unpack_and_inspect: unpack into $WORK/new and make sure it is a SwarmSentinel package of the version it claims to be.
@@ -186,6 +209,7 @@ main() {
 
   WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
   download_and_check
+  verify_signature
   unpack_and_inspect
 
   DEPS_CHANGED=0

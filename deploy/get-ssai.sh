@@ -2,6 +2,8 @@
 # SwarmSentinel one-line installer for Linux. Downloads the newest published release, checks it, unpacks it, and runs
 # deploy/install.sh on it. Nothing needs to be cloned or edited first.
 #
+# A fresh machine may not have curl, which this line itself needs. Install it first:  sudo apt install -y curl
+#
 #   curl -fsSL https://github.com/gatsbysdream25-max/SSAI-Deployment/releases/latest/download/get-ssai.sh | sudo bash
 #       a hub: dashboard + API + agents on this machine (the new admin password is shown once at the end)
 #   curl -fsSL .../get-ssai.sh | sudo bash -s -- --role node --hub-url http://HUB:5000 --enroll-code XXXX-XXXX-XXXX-XXXX
@@ -10,6 +12,8 @@
 # Options for this script (everything else is handed to deploy/install.sh unchanged; see its --help):
 #   --dir DIR        where to unpack (default: SwarmSentinel in the home folder of the user who ran sudo)
 #   --version TAG    install this release instead of the newest one (for example v0.1.5)
+#   --signer KEY     the publisher's release key ("ssh-ed25519 AAAA...") that you got from them separately: the release must be
+#                    signed with it, and must list it for its own later updates (also read from SSAI_RELEASE_SIGNER)
 #   -h, --help       this text
 #
 # Private repository: put a read-only GitHub access token in SSAI_UPDATE_TOKEN (sudo keeps it with --preserve-env). The files are then
@@ -21,7 +25,9 @@
 #
 # What it checks: the package is downloaded over https, its SHA-256 must match the checksum published beside it, it must look
 # like SwarmSentinel and carry the version it claims, and its file paths must stay inside its own folder. The checksum proves
-# the download is whole and is the file that was published; it does not prove WHO published it (signed releases are a later step).
+# the download is whole and is the file that was published; it does not prove WHO published it. That needs --signer, a key you got
+# from the publisher some other way (their site, a call, a printed sheet): a key read from the release page proves nothing if that
+# page was taken over. Without --signer, the fingerprint of the key the release trusts for updates is shown, to compare with theirs.
 # Run again any time: if this version is already unpacked in DIR it just re-runs the installer there, which repairs or finishes it.
 set -euo pipefail
 
@@ -29,6 +35,7 @@ SLUG="${SSAI_UPDATE_REPO:-gatsbysdream25-max/SSAI-Deployment}"
 VALID_TAG='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 VALID_TOKEN='^[A-Za-z0-9_-]{20,255}$'
 TOKEN="${SSAI_UPDATE_TOKEN:-}"
+VALID_KEY='^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/]+={0,3}$'
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -36,14 +43,15 @@ die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 # Everything below is in functions and the last line calls main: when this script is piped from curl, bash must have read the
 # whole of it before anything runs, so a download cut short can never run half an installer.
 
-show_help() { sed -n '2,21p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true; }
+show_help() { sed -n '2,23p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true; }
 
 parse_arguments() {
-  DIR="" WANT_TAG="" PASS_ON=() PRIVATE=0
+  DIR="" WANT_TAG="" PASS_ON=() PRIVATE=0 SIGNER="${SSAI_RELEASE_SIGNER:-}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --dir) DIR="${2:-}"; [ -n "$DIR" ] || die "--dir needs a folder"; shift 2 ;;
       --version) WANT_TAG="${2:-}"; shift 2 ;;
+      --signer) SIGNER="${2:-}"; [ -n "$SIGNER" ] || die "--signer needs the release key"; shift 2 ;;
       -h|--help) show_help; exit 0 ;;
       *) PASS_ON+=("$1"); shift ;;
     esac
@@ -68,6 +76,52 @@ check_tools() {
   if [ -n "$TOKEN" ]; then
     printf '%s' "$TOKEN" | grep -Eq "$VALID_TOKEN" || die "SSAI_UPDATE_TOKEN does not look like a GitHub access token (letters, digits, - and _ only)"
     command -v python3 >/dev/null || die "python3 is needed to read the private release (Debian/Ubuntu: sudo apt-get install -y python3)"
+  fi
+  if [ -n "$SIGNER" ]; then
+    SIGNER="$(key_of "$SIGNER")"
+    printf '%s' "$SIGNER" | grep -Eq "$VALID_KEY" || die "--signer does not look like an OpenSSH public key (ssh-ed25519 AAAA...)"
+    command -v ssh-keygen >/dev/null || die "--signer needs ssh-keygen to check the signature (Debian/Ubuntu: sudo apt-get install -y openssh-client)"
+  fi
+}
+
+# key_of TEXT: "type base64" out of a public key line, an allowed-signers line or a .pub file's text (comments dropped).
+key_of() {
+  printf '%s\n' "$1" | awk '!/^[[:space:]]*#/ { for (i = 1; i < NF; i++) if ($i ~ /^(ssh-|ecdsa-)/) { print $i, $(i + 1); exit } }'
+}
+
+# verify_signature: with --signer, the package must carry a signature made with that key, or nothing is installed.
+verify_signature() {
+  [ -n "$SIGNER" ] || return 0
+  local name="swarmsentinel-$TAG.tar.gz.sig" sig_url
+  if [ "$PRIVATE" = 1 ]; then
+    sig_url="$(asset_url "$name")"
+    [ -n "$sig_url" ] || die "the release has no $name attached, so who published it cannot be checked; nothing was installed"
+  else
+    sig_url="$BASE/$name"
+  fi
+  fetch "$sig_url" "$WORK/package.sig" || die "the release has no signature ($name) or it could not be downloaded; nothing was installed"
+  printf 'ssai-release namespaces="ssai-release" %s\n' "$SIGNER" > "$WORK/signers"
+  ssh-keygen -Y verify -f "$WORK/signers" -I ssai-release -n ssai-release -s "$WORK/package.sig" < "$WORK/package.tar.gz" >/dev/null 2>&1 \
+    || die "the package is not signed with the key given by --signer; nothing was installed"
+  say "signature valid: signed with the key you gave"
+}
+
+# check_release_key: the key(s) the unpacked package trusts for its own later updates (deploy/release-signers). With --signer that
+# key must be among them, or updates would be checked against some other key. Without it, show the fingerprints to compare.
+check_release_key() {
+  local signers="$NEW/deploy/release-signers" listed
+  listed="$( [ -f "$signers" ] && grep -vE '^[[:space:]]*(#|$)' "$signers" | while IFS= read -r line; do key_of "$line"; done || true)"
+  if [ -n "$SIGNER" ]; then
+    printf '%s\n' "$listed" | grep -qxF "$SIGNER" \
+      || die "the package does not list the key given by --signer in deploy/release-signers, so its updates would not be checked against it; nothing was installed"
+    return 0
+  fi
+  if [ -z "$listed" ]; then
+    say "this release does not use a signing key (checked by checksum only)"
+  elif command -v ssh-keygen >/dev/null; then
+    printf '%s\n' "$listed" | while IFS= read -r key; do
+      say "updates will only be accepted if signed by $(printf '%s\n' "$key" | ssh-keygen -l -f - 2>/dev/null | awk '{print $2}'); compare it with the publisher's fingerprint (or install with --signer)"
+    done
   fi
 }
 
@@ -188,7 +242,9 @@ main() {
   [ -n "$DIR" ] || DIR="$(default_folder)"
   find_tag
   download_and_check
+  verify_signature
   unpack_and_inspect
+  check_release_key
   place_files
   keep_token
   say "running the installer"

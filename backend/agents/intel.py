@@ -46,6 +46,48 @@ def _allowlist():
     return _BUILTIN_ALLOW | extra
 
 
+# Addresses that must never match even if a feed lists them, by mistake or because the feed was tampered with. Matching one
+# raises a finding and, with automatic blocking on, could block it: blocking the public DNS resolvers cuts name lookups for
+# the whole network. Extendable with INTEL_ALLOWLIST_IPS (addresses or ranges, comma-separated), e.g. your own office IP.
+_BUILTIN_ALLOW_IPS = (
+    '8.8.8.8', '8.8.4.4', '2001:4860:4860::8888', '2001:4860:4860::8844',          # Google Public DNS
+    '1.1.1.1', '1.0.0.1', '2606:4700:4700::1111', '2606:4700:4700::1001',          # Cloudflare
+    '9.9.9.9', '149.112.112.112', '2620:fe::fe', '2620:fe::9',                     # Quad9
+    '208.67.222.222', '208.67.220.220', '2620:119:35::35', '2620:119:53::53',    # OpenDNS
+)
+
+
+_ip_allow_cache = {'env': None, 'nets': []}
+
+
+def _ip_allowlist():
+    """The never-match networks: the built-in resolvers plus INTEL_ALLOWLIST_IPS. A malformed entry is skipped. Parsed again only
+    when the setting changes (this runs for every connection the matchers look at)."""
+    env = os.environ.get('INTEL_ALLOWLIST_IPS', '')
+    if _ip_allow_cache['env'] == env:
+        return _ip_allow_cache['nets']
+    nets = []
+    for raw in list(_BUILTIN_ALLOW_IPS) + env.split(','):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(raw, strict=False))
+        except ValueError:
+            continue
+    _ip_allow_cache.update(env=env, nets=nets)
+    return nets
+
+
+def ip_allowlisted(ip):
+    """True when this address is one that must never match a feed (see _BUILTIN_ALLOW_IPS)."""
+    try:
+        addr = ipaddress.ip_address(str(ip).strip())
+    except ValueError:
+        return False
+    return any(addr.version == n.version and addr in n for n in _ip_allowlist())
+
+
 def public_ip(value):
     """The canonical text of a public IP, or None (private, loopback, multicast, malformed...)."""
     try:
@@ -175,9 +217,10 @@ class IntelStore:
         return e
 
     def match_ip(self, ip, port=None):
-        """The listing for a remote address (any-port listing first, then the exact ip:port), or None."""
+        """The listing for a remote address (any-port listing first, then the exact ip:port), or None (also for an address on the
+        never-match list, see ip_allowlisted)."""
         ip = public_ip(ip)
-        if ip is None:
+        if ip is None or ip_allowlisted(ip):
             return None
         endpoint = None
         if port is not None:
@@ -195,7 +238,7 @@ class IntelStore:
     def endpoints_for(self, ip):
         """Every listed ip:port endpoint on this address (a ThreatFox listing is per service, not per host)."""
         ip = public_ip(ip)
-        if ip is None:
+        if ip is None or ip_allowlisted(ip):
             return []
         prefix = f'{ip}:'
         with self._lock:

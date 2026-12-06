@@ -10,7 +10,7 @@ from flask import Blueprint, jsonify, request
 
 import auth as _auth
 from models import Agent, Threat, db
-from request_helpers import _clean_str
+from request_helpers import _clean_str, json_object
 
 settings_bp = Blueprint("settings", __name__)
 
@@ -80,7 +80,7 @@ def set_agent_menu():
     if not _auth.is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     from agents.agent_catalog import CATALOG, set_agent_enabled
-    body = request.get_json(silent=True) or {}
+    body = json_object()
     name = _clean_str(body.get('agent', ''), 64)
     enabled = body.get('enabled')
     if not isinstance(enabled, bool):
@@ -152,9 +152,13 @@ def set_ai_routing():
         envfile.set_values(_env_path(), updates)            # validated, locked, atomic; other lines kept as they are
     except envfile.EnvError as e:
         return jsonify({'error': str(e)}), 400
+    except OSError as e:                                    # was a bare 500; same plain answer as the other settings pages
+        folder = os.path.dirname(os.path.abspath(_env_path()))
+        return jsonify({'error': f'Could not write the settings file: {e.strerror or e}. The account running SwarmSentinel '
+                                 f'must own {folder}', 'fix': f'sudo chown -R "$USER": {folder}'}), 500
 
-    try:
-        result = _subprocess.run(['sudo', '/usr/bin/systemctl', 'restart', 'ssai-agents'],
+    try:                                                    # -n: never wait for a password prompt nobody can answer
+        result = _subprocess.run(['sudo', '-n', '/usr/bin/systemctl', 'restart', 'ssai-agents'],
                                   capture_output=True, text=True, timeout=15)
         restarted = result.returncode == 0
     except Exception:

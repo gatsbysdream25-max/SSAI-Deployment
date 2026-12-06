@@ -6,6 +6,7 @@ from auth import approving_person, client_ip, is_admin, person_required_for_appr
 from models import PendingRemediation
 import remediation
 import remediation_queue
+from request_helpers import json_object
 
 remediation_bp = Blueprint("remediation", __name__)
 
@@ -34,6 +35,20 @@ def list_pending():
     return jsonify([r.to_dict() for r in rows])
 
 
+@remediation_bp.route("/history", methods=["GET"])
+def remediation_history():
+    """Admin only: everything done or asked for about threats, for the dashboard's Remediation tab (remediation_history.py).
+    ?days=N (1-365, default 30) sets how far back decisions and automatic actions go. Read-only."""
+    if not _check_auth():
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        days = max(1, min(int(request.args.get("days", 30)), 365))
+    except ValueError:
+        days = 30
+    import remediation_history as _history
+    return jsonify(_history.history(days))
+
+
 @remediation_bp.route("/<int:id>/approve", methods=["POST"])
 def approve(id):
     """Approve a proposed block. By default this needs a signed-in person, not an API key. The intent is written to the
@@ -42,7 +57,7 @@ def approve(id):
     if not _check_auth():
         return jsonify({"error": "Unauthorized"}), 401
     from app import _AUDIT_PATH
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     ttl_hours = data.get("ttl_hours")
     person = approving_person()
     if person is None and person_required_for_approval():

@@ -70,7 +70,7 @@ def update_status():
         return jsonify({'error': 'Unauthorized'}), 401
     from agents import release_check
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    if os.path.isdir(os.path.join(root, '.git')):
+    if os.path.exists(os.path.join(root, '.git')):          # a folder, or a file in a git worktree
         return jsonify({'managed_by': 'git', 'enabled': False})
     answer = release_check.check(root, use_cache=True)
     answer['managed_by'] = 'package'

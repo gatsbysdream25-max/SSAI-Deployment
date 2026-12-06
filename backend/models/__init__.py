@@ -1,4 +1,5 @@
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import event as _sa_event
 from datetime import datetime, timedelta, timezone
 
 db = SQLAlchemy()
@@ -15,8 +16,12 @@ _SEVERITY_NORM = {
 }
 
 def normalize_severity(raw):
+    """A known severity name from what a machine sent ('warning' -> 'medium'); anything that is not text comes back
+    unchanged as text, for the caller's own 'unknown severity' rule (a number used to fail here with a 500)."""
     if not raw:
         return 'low'
+    if not isinstance(raw, str):
+        return str(raw)
     v = raw.strip().lower()
     return _SEVERITY_NORM.get(v, v)
 
@@ -67,6 +72,10 @@ class Threat(db.Model):
     last_reported  = db.Column(db.DateTime, nullable=True)
     times_seen     = db.Column(db.Integer, nullable=True)
     times_reported = db.Column(db.Integer, nullable=True)
+    # Watch after a fix (watch.py): when it was last marked fixed (resolved or blocked), and how often it was seen again
+    # during the watch that followed. Set by the status event below, so every path that fixes a finding counts.
+    fixed_at          = db.Column(db.DateTime, nullable=True)
+    returns_after_fix = db.Column(db.Integer, nullable=True)
 
     def to_dict(self):
         """The threat as a JSON-ready dict for the API. The real address behind a masked url is left out on purpose: only
@@ -95,7 +104,24 @@ class Threat(db.Model):
             'occurrences':    self.times_seen or 1,
             'alert_count':    self.times_reported or 1,
             'still_active':   findings.still_active(self) if self.status == 'active' else None,
+            'fixed_at':       _utc_iso(self.fixed_at),
+            'returns_after_fix': self.returns_after_fix or 0,
+            'watching':       _watching(self),
         }
+
+
+def _watching(threat):
+    import watch
+    return watch.watching(threat)
+
+
+@_sa_event.listens_for(Threat.status, 'set', active_history=True)   # the real old value, even after a commit
+def _threat_status_changed(target, value, oldvalue, initiator):
+    """Every path that marks a finding fixed (Resolve, an approved block, the automatic response, the API) starts its
+    watch (watch.py). Loading a row from the database does not fire this; only a change does."""
+    if value in ('resolved', 'blocked') and value != oldvalue:
+        import watch
+        watch.mark_fixed(target)
 
 
 class Agent(db.Model):

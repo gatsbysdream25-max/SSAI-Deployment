@@ -13,6 +13,7 @@ import ai_swarm_agent as swarm  # noqa: E402
 class FakeResp:
     def __init__(self, data, status=200):
         self._d, self.status_code = data, status
+        self.ok = status < 400
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -136,6 +137,28 @@ class ProviderRequests(unittest.TestCase):
                 mock.patch.dict(os.environ, {'OLLAMA_URL': '', 'OLLAMA_HOSTS': '', 'SSAI_OLLAMA_DISCOVER': ''}):
             p = P()
         self.assertFalse(p.available)
+
+    def test_ollama_discovery_sends_a_model_name_the_server_really_has(self):
+        """(2026-11-28) Discovery took the first installed model and cut its tag: 'llama3.1:8b' became 'llama3.1', which
+        Ollama does not know, so the lab hub's 'ollama' voice failed on every finding and every verdict was degraded."""
+        from unittest import mock
+        P = swarm._OllamaProvider
+        module = sys.modules[P.__module__]
+
+        def discovered(configured, installed):
+            tags = FakeResp({'models': [{'name': n} for n in installed]})
+            with mock.patch.object(module.requests, 'get', lambda *a, **k: tags), \
+                    mock.patch.dict(os.environ, {'OLLAMA_URL': 'http://198.51.100.20:11434', 'OLLAMA_HOSTS': ''}), \
+                    mock.patch.object(module.model_config, 'model_of', lambda e: configured):
+                return P()
+        p = discovered('llama3', ['llama3.1:8b', 'hermes3:latest'])
+        self.assertEqual((p.available, p.model), (True, 'llama3.1:8b'))           # not installed: a real name, tag kept
+        self.assertEqual(discovered('hermes3', ['llama3.1:8b', 'hermes3:latest']).model, 'hermes3:latest')   # installed: kept
+        self.assertEqual(discovered('phi4:14b', ['phi4:14b']).model, 'phi4:14b')
+        empty = discovered('llama3', [])
+        self.assertFalse(empty.available)                                         # a server with no models cannot vote
+        self.assertIn('no models installed', empty.problem)
+        self.assertIsNone(module.installed_name('llama3.1', ['llama3.1:8b']))      # Ollama reads it as llama3.1:latest
 
     def test_ollama_json_mode_is_off_by_default(self):
         os.environ.pop('OLLAMA_JSON_MODE', None)

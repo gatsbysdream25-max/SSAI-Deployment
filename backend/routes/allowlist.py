@@ -6,11 +6,11 @@ admin key. NetworkScanAgent (agents/agent_runner.py) reads the same file before 
 import os
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify
 
 import ssai_config
 import auth as _auth
-from request_helpers import _clean_str
+from request_helpers import _clean_str, json_object
 
 allowlist_bp = Blueprint("allowlist", __name__)
 # ── Threat allowlist (added 2026-08-19) ─────────────────────────────────────
@@ -31,16 +31,24 @@ def _read_allowlist():
         return []
     try:
         with open(_ALLOWLIST_PATH) as f:
-            return _json_al.load(f)
+            data = _json_al.load(f)
     except (OSError, ValueError):
         return []
+    # an edited or damaged file (an object, or entries without an id) made every route here fail with a 500
+    return [e for e in data if isinstance(e, dict) and 'id' in e] if isinstance(data, list) else []
 
 
 def _write_allowlist(entries):
-    import json as _json_al
-    os.makedirs(os.path.dirname(_ALLOWLIST_PATH), exist_ok=True)
-    with open(_ALLOWLIST_PATH, 'w') as f:
-        _json_al.dump(entries, f, indent=2)
+    """All at once (atomic_file): a crash or full disk mid-write used to leave a cut-off file, and the allowlist was lost."""
+    import atomic_file
+    atomic_file.write_json(_ALLOWLIST_PATH, entries, mode=0o600, indent=2)
+
+
+def _audit(**event):
+    """An allowlist entry silences a port network-wide, so adding and removing one is recorded with who did it."""
+    import remediation
+    from app import _AUDIT_PATH
+    remediation.audit(_AUDIT_PATH, ok=True, by=f"{_auth.approving_person() or 'key'} @ {_auth.client_ip()}"[:100], **event)
 
 
 @allowlist_bp.route('/api/allowlist', methods=['GET'])
@@ -57,12 +65,14 @@ def add_allowlist():
     if not _auth.is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     import hashlib as _hashlib_al
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     ttype = _clean_str(data.get('type', ''), 64)
     try:
         port = int(data.get('port'))
-    except (TypeError, ValueError):
-        return jsonify({'error': 'port is required and must be an integer'}), 400
+        if not 0 <= port <= 65535:
+            raise ValueError(port)
+    except (TypeError, ValueError, OverflowError):          # OverflowError: Infinity, which the JSON parser accepts
+        return jsonify({'error': 'port is required and must be a number from 0 to 65535'}), 400
     if not ttype:
         return jsonify({'error': 'type is required'}), 400
     note = _clean_str(data.get('note', ''), 256)
@@ -78,6 +88,7 @@ def add_allowlist():
         'added_at': datetime.now(timezone.utc).isoformat(),
     })
     _write_allowlist(entries)
+    _audit(action='allowlist-add', entry=entry_id, threat_type=ttype, port=port, note=note)
     return jsonify({'ok': True, 'id': entry_id}), 201
 
 
@@ -91,4 +102,6 @@ def remove_allowlist(entry_id):
     if len(kept) == len(entries):
         return jsonify({'error': 'not found'}), 404
     _write_allowlist(kept)
+    gone = next(e for e in entries if e['id'] == entry_id)
+    _audit(action='allowlist-remove', entry=entry_id, threat_type=gone.get('type'), port=gone.get('port'))
     return jsonify({'ok': True})

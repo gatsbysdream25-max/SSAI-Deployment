@@ -52,8 +52,14 @@ def _estimate_cost(entry: dict, prompt_chars: int, answer_chars: int) -> float:
 
 
 class Usage:
+    """Counters are kept in the state store AND in memory, and the higher of the two counts (2026-11-29). The state store
+    answers "nothing remembered" when it cannot be read or written (a full disk, a permission problem), and the caps used
+    to read that as zero, so a broken store meant no cap at all on a paid voice. The memory copy keeps the caps working for
+    as long as this process runs; the store keeps them across restarts when it works."""
+
     def __init__(self, store=None, clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
         self._store, self._clock = store, clock
+        self._mem: dict = {}
 
     def _state_store(self):
         """The shared state store, opened the first time it is needed (so importing this module touches no files)."""
@@ -66,14 +72,31 @@ class Usage:
         now = self._clock()
         return f"{now:%Y-%m-%d}:{pid}:requests", f"{now:%Y-%m}:{pid}:spend"
 
+    def _read(self, key: str) -> float:
+        """The higher of the stored and the in-memory count (call with _lock held)."""
+        try:
+            stored = float(self._state_store().get(_AGENT, key, 0) or 0)
+        except (TypeError, ValueError):
+            stored = 0.0
+        return max(stored, self._mem.get(key, 0.0))
+
+    def _write(self, key: str, value: float) -> None:
+        """Remember `value` in memory (only the current day's and month's keys are kept) and in the store (call with _lock held)."""
+        now = self._clock()
+        current = (f"{now:%Y-%m-%d}:", f"{now:%Y-%m}:")
+        for old in [k for k in self._mem if not k.startswith(current)]:
+            del self._mem[old]
+        self._mem[key] = value
+        self._state_store().put(_AGENT, key, value)
+
     def check(self, pid: str, entry: dict) -> Tuple[bool, str]:
         """(True, '') when this voice may be called now, else (False, the reason)."""
         day_key, month_key = self._keys(pid)
         daily, monthly = entry.get("daily_request_cap"), entry.get("monthly_spend_cap_usd")
         with _lock:
-            if daily and (self._state_store().get(_AGENT, day_key, 0) or 0) >= daily:
+            if daily and self._read(day_key) >= daily:
                 return False, f"daily request cap of {daily} reached; back tomorrow (UTC)"
-            if monthly and float(self._state_store().get(_AGENT, month_key, 0.0) or 0.0) >= monthly:
+            if monthly and self._read(month_key) >= monthly:
                 return False, f"monthly spend cap of ${monthly:g} reached (estimated); back next month"
         return True, ""
 
@@ -82,7 +105,7 @@ class Usage:
         quota)."""
         day_key, _ = self._keys(pid)
         with _lock:
-            self._state_store().put(_AGENT, day_key, int(self._state_store().get(_AGENT, day_key, 0) or 0) + 1)
+            self._write(day_key, int(self._read(day_key)) + 1)
 
     def add_cost(self, pid: str, entry: dict, prompt_chars: int, answer_chars: int) -> None:
         """An answer arrived: add its estimated cost to this month's spend."""
@@ -90,14 +113,14 @@ class Usage:
         cost = _estimate_cost(entry, prompt_chars, answer_chars)
         if cost:
             with _lock:
-                self._state_store().put(_AGENT, month_key, round(float(self._state_store().get(_AGENT, month_key, 0.0) or 0.0) + cost, 6))
+                self._write(month_key, round(self._read(month_key) + cost, 6))
 
     def snapshot(self, pid: str, entry: dict) -> dict:
         """What the dashboard shows beside a voice: today's requests and this month's estimated spend against their caps."""
         day_key, month_key = self._keys(pid)
         with _lock:
-            return {"requests_today": int(self._state_store().get(_AGENT, day_key, 0) or 0), "daily_request_cap": entry.get("daily_request_cap"),
-                    "spend_month_usd": round(float(self._state_store().get(_AGENT, month_key, 0.0) or 0.0), 4),
+            return {"requests_today": int(self._read(day_key)), "daily_request_cap": entry.get("daily_request_cap"),
+                    "spend_month_usd": round(self._read(month_key), 4),
                     "monthly_spend_cap_usd": entry.get("monthly_spend_cap_usd")}
 
 

@@ -461,7 +461,7 @@ function showToast(msg, isErr = false) {
 }
 
 function esc(s) {
-  if (!s) return '';
+  if (s === null || s === undefined || s === false) return '';   // 0 is a real value: show it
   return String(s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;')
     .replace(/>/g,'&gt;').replace(/"/g,'&quot;');

@@ -51,6 +51,8 @@ def main(argv=None):
     if args.generate:
         if args.out:
             fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            if hasattr(os, 'fchmod'):
+                os.fchmod(fd, 0o600)        # the mode above applies only to a NEW file: an existing one kept its own (say 0644)
             with os.fdopen(fd, 'w') as f:
                 f.write(pw + '\n')
             print(f'Password written to {args.out} (mode 600). Read it, then delete the file.', file=sys.stderr)

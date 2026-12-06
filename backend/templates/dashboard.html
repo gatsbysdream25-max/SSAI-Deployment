@@ -307,6 +307,7 @@
     .tag-collective { background: #1e1040; color: var(--purple); }
     .av-badge    { font-size: 9px; padding: 1px 4px; border-radius: 3px; background: #052533; color: var(--accent); font-weight: 700; margin-left: 3px; }
     .occur-badge { font-size: 9px; padding: 1px 5px; border-radius: 10px; background: #2a1a05; color: #ffb74d; font-weight: 700; margin-left: 5px; }
+    .quiet-badge { font-size: 9px; padding: 1px 5px; border-radius: 10px; background: #1d2330; color: #9aa7bd; font-weight: 700; margin-left: 5px; }
     .src-text    { color: var(--text-muted); font-size: 11px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .src-text .dev-name { display: block; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
     .src-text .src-sub  { font-size: 10.5px; }
@@ -572,6 +573,27 @@
     .home-device-badge.off { background: var(--surface2); color: var(--text-muted); }
 
     /* Activity tab */
+    /* Remediation tab (2026-12-06) */
+    .rem-group { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+    .rem-group-hdr { display: flex; align-items: baseline; gap: 10px; margin-bottom: 2px; }
+    .rem-group-title { font-family: var(--display); font-weight: 800; font-size: 15px; }
+    .rem-group-count { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: var(--surface3); color: var(--text-muted); }
+    .rem-group-count.attn { background: var(--red); color: #2c0a0a; }
+    .rem-group-sub { color: var(--text-muted); font-size: 12px; margin-bottom: 8px; }
+    .rem-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--border); }
+    .rem-icon { width: 22px; text-align: center; flex: none; }
+    .rem-main { flex: 1; min-width: 0; }
+    .rem-what { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+    .rem-status { font-size: 12px; margin-top: 2px; }
+    .rem-status.good { color: var(--green); } .rem-status.warn { color: var(--yellow); } .rem-status.bad { color: var(--red); }
+    .rem-meta { font-size: 11px; color: var(--text-muted); margin-top: 2px; overflow-wrap: anywhere; }
+    .rem-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+    .rem-time { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+    .rem-btn { border: 1px solid var(--border); background: var(--surface2); color: var(--text); border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+    .rem-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .rem-btn.go { border-color: var(--green); color: var(--green); }
+    .rem-empty { color: var(--text-muted); font-size: 12px; padding: 6px 0 2px; }
+    .kiosk .home-nav-btn[data-hometab="remediation"], .readonly .home-nav-btn[data-hometab="remediation"] { display: none !important; }
     .home-activity-item { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--border); }
     .home-activity-item:last-child { border-bottom: none; }
     .home-activity-icon { font-size: 15px; width: 24px; text-align: center; flex-shrink: 0; }
@@ -681,6 +703,10 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
         <span class="icon">🔍</span><span class="lbl">Findings</span>
         <span class="home-nav-badge" id="home-nav-findings-badge">0</span>
       </button>
+      <button class="home-nav-btn" data-hometab="remediation" data-on-click="setHomeTab" data-args='["remediation"]'>
+        <span class="icon">🛡</span><span class="lbl">Remediation</span>
+        <span class="home-nav-badge" id="home-nav-remediation-badge">0</span>
+      </button>
       <button class="home-nav-btn" data-hometab="devices" data-on-click="setHomeTab" data-args='["devices"]'>
         <span class="icon">🖥</span><span class="lbl">Your Devices</span>
         <span class="home-nav-badge" id="home-nav-devices-badge">0</span>
@@ -737,6 +763,18 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
           <button data-lvl="fyi" data-on-click="setHomeFindingsFilter" data-args='["fyi"]'>FYI</button>
         </div>
         <div class="home-card-list" id="home-card-list"></div>
+      </section>
+
+      <!-- Remediation (2026-12-06): what was fixed, done automatically, waiting on you, and watched after a fix -->
+      <section id="home-tab-remediation" class="home-tab">
+        <div class="home-tab-hdr">Remediation</div>
+        <div class="home-tab-sub">What SwarmSentinel blocked or fixed, what is waiting for your OK, and which fixed threats it is keeping a closer eye on.</div>
+        <div class="home-filter-bar" id="home-rem-range">
+          <button data-days="7" data-on-click="setRemediationDays" data-args='[7]'>Last 7 days</button>
+          <button class="active" data-days="30" data-on-click="setRemediationDays" data-args='[30]'>Last 30 days</button>
+          <button data-days="90" data-on-click="setRemediationDays" data-args='[90]'>Last 90 days</button>
+        </div>
+        <div id="home-remediation-body"><div class="empty-msg">Loading&hellip;</div></div>
       </section>
 
       <!-- Your Devices -->
@@ -1257,7 +1295,7 @@ function renderTable() {
       <td>${aiCell}</td>
       <td><span class="agent-tag">${esc(t.detected_by || '—')}</span></td>
       <td>${esc(t.category || '—')}</td>
-      <td>${esc(t.description || '—')}${countBadge}${t.av_confirmed ? '<span class="av-badge">AV✓</span>' : ''}
+      <td>${esc(t.description || '—')}${countBadge}${quietBadge(t)}${t.av_confirmed ? '<span class="av-badge">AV✓</span>' : ''}
         <button class="help-link" ${da('showHelp', [Number(t.id)])}>What this could be?</button></td>
       <td class="src-text" title="${esc(t.source || '')}">${originCell(t)}</td>
       <td>${actionsCell}</td>
@@ -1363,6 +1401,8 @@ const HOME_COPY = {
                            desc: 'A wrong administrator (sudo) password was typed several times, or an account not allowed to use sudo tried it. Fine if it was you mistyping; otherwise check that account.' },
   'persistence-change':  { icon: '📌', lvl: 'attention', title: 'Something changed in a start-up location',
                            desc: 'A file that runs automatically (at start-up, on a schedule or at log-in), a sudo rule or a login key was added or changed. Confirm it was you or a normal update.' },
+  'node-silent':         { icon: '📴', lvl: 'attention', title: 'A machine stopped reporting',
+                           desc: "One of your enrolled machines hasn't checked in for a while. It may be switched off or offline, or its SSAI agent may have been stopped. Check the machine; resolve this once it's back or if you shut it down on purpose." },
   'file-modification':   { icon: '📄', lvl: 'attention', title: 'An important file was changed',
                            desc: 'A protected file was modified. Worth confirming this was you or your normal update process.' },
   'suspicious-process':  { icon: '❓', lvl: 'attention', title: 'An unrecognized program is running',
@@ -1448,6 +1488,7 @@ function setHomeTab(tab) {
   activeHomeTab = tab;
   document.querySelectorAll('.home-nav-btn[data-hometab]').forEach(b => b.classList.toggle('active', b.dataset.hometab === tab));
   document.querySelectorAll('.home-tab').forEach(s => s.classList.toggle('active', s.id === 'home-tab-' + tab));
+  if (tab === 'remediation') fetchRemediationHistory();
 }
 
 function setHomeFindingsFilter(lvl) {
@@ -1873,16 +1914,18 @@ async function threatActionGroup(idsStr, action) {
       : `Undo the block of ${what}?`;
     if (!confirm(msg)) return;
   }
-  const errors = new Set();
+  const errors = new Set(), notes = new Set();
   for (const id of ids) {
     try {
       const res = await threatAction(id, action);
       if (!res.ok) errors.add(res.error || 'unknown error');
+      else if (action === 'unblock' && /stays blocked/.test(res.detail || '')) notes.add(res.detail);   // another block still holds it
     } catch (e) {
       errors.add('could not reach the server');
     }
   }
   if (errors.size) alert(`Could not ${action}: ${[...errors].join('; ')}`);
+  else if (notes.size) alert([...notes].join('\n\n'));
   renderTable();
 }
 
@@ -1932,6 +1975,7 @@ async function approveRemediation(id) {
     return;
   }
   fetchPendingRemediation();
+  fetchRemediationHistory();
   pollAll();
 }
 
@@ -1944,6 +1988,7 @@ async function rejectRemediation(id) {
     return;
   }
   fetchPendingRemediation();
+  fetchRemediationHistory();
 }
 
 // Allowlist a (type, port) combination so NetworkScanAgent (and any other
@@ -2417,10 +2462,148 @@ setInterval(pollAlerts, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollAll(); });
 
 // ═══════════════════════════════════════════════════════════════
+// Remediation tab (2026-12-06): one admin-only call, /api/remediation/history (remediation_history.py)
+// ═══════════════════════════════════════════════════════════════
+let remediationDays = 30;
+let _remLoading = false;
+let _remLast = null;
+
+function fetchRemediationHistory() {
+  // A signed-out or wall-display page cannot read this (admin only) and does not show the tab: do not ask.
+  if (_remLoading || document.hidden || document.body.classList.contains('readonly') || document.body.classList.contains('kiosk')) return;
+  _remLoading = true;
+  fetch('/api/remediation/history?days=' + remediationDays, { headers: _authHeaders() })
+    .then(r => {
+      if (r.status === 401 || r.status === 403) return { _denied: true };
+      if (!r.ok) throw new Error('history ' + r.status);
+      return r.json();
+    })
+    .then(data => { _remLast = data; renderRemediation(); })
+    .catch(() => { if (!_remLast) setHomeHtml(document.getElementById('home-remediation-body'), `<div class="empty-msg">Could not load the remediation history. It will try again shortly.</div>`); })
+    .finally(() => { _remLoading = false; });
+}
+
+function setRemediationDays(days) {
+  remediationDays = days;
+  document.querySelectorAll('#home-rem-range button').forEach(b => b.classList.toggle('active', Number(b.dataset.days) === days));
+  fetchRemediationHistory();
+}
+
+function _remStatusClass(r) {
+  if (r.reopened || r.status === 'failed') return 'bad';
+  if (r.returns || r.status === 'pending' || r.status === 'queued' || r.status === 'sent' || r.practice) return 'warn';
+  if (['done', 'approved', 'resolved', 'blocked'].includes(r.status)) return 'good';
+  return '';
+}
+
+function _remIcon(r) {
+  if (r.reopened) return '⚠️';
+  if (r.source === 'proposal') return r.status === 'pending' ? '✋' : '🧱';
+  if (r.source === 'automatic') return r.practice ? '🧪' : '⚡';
+  if (r.source === 'machine') return '🖥';
+  if (r.source === 'finding') return r.status === 'blocked' ? '🧱' : (r.returns ? '👀' : '✅');
+  return '•';
+}
+
+function remRow(r) {
+  const meta = [];
+  if (r.machine) meta.push(r.machine === 'hub' ? 'On the hub' : 'On ' + r.machine);
+  if (r.by) meta.push('by ' + r.by);
+  if (r.until) meta.push('until ' + new Date(r.until).toLocaleString());
+  if (r.watch_ends) meta.push('watched until ' + new Date(r.watch_ends).toLocaleDateString());
+  if (r.last_seen && r.returns) meta.push('last seen ' + timeSince(r.last_seen));
+  if (r.confidence) meta.push(r.confidence + '% confident');
+  const why = r.reason || r.detail || '';
+  const buttons = [];
+  if (r.can_approve) {
+    buttons.push(`<button class="rem-btn go" ${da('approveRemediation', [r.id])}>Approve</button>`);
+    buttons.push(`<button class="rem-btn" ${da('rejectRemediation', [r.id])}>Reject</button>`);
+  }
+  if (r.can_undo && r.source === 'automatic') buttons.push(`<button class="rem-btn" ${da('undoAutoAction', [r.id])}>Undo</button>`);
+  if (r.can_undo && r.source === 'machine') buttons.push(`<button class="rem-btn" ${da('undoMachineAction', [r.machine, r.id])}>Undo</button>`);
+  if (r.threat_id && findThreat(r.threat_id)) buttons.push(`<button class="rem-btn" ${da('showFindingDetails', [r.threat_id])}>Finding</button>`);
+  return `<div class="rem-row">
+      <div class="rem-icon">${_remIcon(r)}</div>
+      <div class="rem-main">
+        <div class="rem-what">${esc(r.what)}${r.target && !String(r.what || '').includes(r.target) ? ' <span class="rem-meta">' + esc(r.target) + '</span>' : ''}</div>
+        <div class="rem-status ${_remStatusClass(r)}">${esc(r.status_text)}</div>
+        ${meta.length ? `<div class="rem-meta">${esc(meta.join(' · '))}</div>` : ''}
+        ${why ? `<div class="rem-meta">${esc(why)}</div>` : ''}
+      </div>
+      <div class="rem-side">
+        <div class="rem-time">${r.when ? timeSince(r.when) : ''}</div>
+        ${buttons.join('')}
+      </div>
+    </div>`;
+}
+
+function remGroup(title, sub, rows, emptyText, attn) {
+  return `<div class="rem-group">
+      <div class="rem-group-hdr"><div class="rem-group-title">${esc(title)}</div>
+        <span class="rem-group-count${attn && rows.length ? ' attn' : ''}">${rows.length}</span></div>
+      <div class="rem-group-sub">${esc(sub)}</div>
+      ${rows.length ? rows.map(remRow).join('') : `<div class="rem-empty">${esc(emptyText)}</div>`}
+    </div>`;
+}
+
+function renderRemediation() {
+  const body = document.getElementById('home-remediation-body');
+  const badge = document.getElementById('home-nav-remediation-badge');
+  const h = _remLast;
+  if (!body || !h) return;
+  if (h._denied) {
+    setHomeHtml(body, `<div class="empty-msg">Only an admin can see what was fixed. Log in as an admin to see it.</div>`);
+    return;
+  }
+  const c = h.counts || {};
+  if (badge) {
+    const attn = (c.needs_you || 0) + (c.reopened || 0);
+    badge.textContent = attn || (c.watching || 0);
+    badge.classList.toggle('attn', attn > 0);
+  }
+  const range = `the last ${h.days} day${h.days === 1 ? '' : 's'}`;
+  setHomeHtml(body, [
+    remGroup('Waiting for your OK', 'Blocks the AI panel proposed. Nothing is blocked until you approve.',
+             h.needs_you || [], 'Nothing is waiting for you.', true),
+    remGroup('Watching closely', `Threats fixed in the last ${h.watch_days} days. SwarmSentinel keeps checking for them; one that comes back ${h.watch_returns} times is reopened for you and sent to the AI panel again.`,
+             h.watching || [], 'Nothing has been fixed recently.', (c.reopened || 0) > 0),
+    remGroup('Done automatically', `What the automatic response did in ${range}. Practice mode only records what it would have done.`,
+             h.automatic || [], 'The automatic response has not acted. It is off unless you turn it on in Settings.'),
+    remGroup('In progress on your machines', 'Actions you approved that a machine has not finished yet.',
+             h.in_progress || [], 'Nothing is in progress.'),
+    remGroup('Your decisions', `Blocks and machine actions people approved or turned down in ${range}, and how they ended.`,
+             h.decisions || [], 'No decisions yet.'),
+  ].join(''));
+}
+
+async function undoAutoAction(id) {
+  if (!confirm('Undo this automatic action? The block is lifted (or the paused program resumes) right away.')) return;
+  try {
+    const r = await fetch(`/api/auto/actions/${id}/undo`, { method: 'POST', headers: _authHeaders() });
+    const res = await r.json().catch(() => ({}));
+    if (!r.ok || res.ok === false) { alert(`Could not undo: ${res.error || r.status}`); return; }
+  } catch (e) { alert('Could not reach the server'); return; }
+  fetchRemediationHistory();
+}
+
+async function undoMachineAction(node, id) {
+  if (!confirm(`Undo this action on ${node}? The machine reverses it the next time it checks in.`)) return;
+  try {
+    const r = await fetch(`/api/nodes/${encodeURIComponent(node)}/actions/${id}/undo`, { method: 'POST', headers: _authHeaders() });
+    const res = await r.json().catch(() => ({}));
+    if (!r.ok || res.ok === false) { alert(`Could not undo: ${res.error || r.status}`); return; }
+  } catch (e) { alert('Could not reach the server'); return; }
+  fetchRemediationHistory();
+}
+
+fetchRemediationHistory();                       // the badge, even before the tab is opened
+setInterval(() => { if (activeHomeTab === 'remediation' || !_remLast) fetchRemediationHistory(); }, 60000);
+
+// ═══════════════════════════════════════════════════════════════
 // Utilities
 // ═══════════════════════════════════════════════════════════════
 function esc(s) {
-  if (!s) return '';
+  if (s === null || s === undefined || s === false) return '';   // 0 is a real value: show it
   // Escapes for safe insertion into HTML text/attribute contexts. Also
   // encodes ' as &#39; as defense-in-depth for single-quoted HTML
   // attributes — note this alone does NOT make it safe to drop untrusted
@@ -2446,7 +2629,18 @@ function timeSince(iso) {
   const secs = Math.floor((Date.now() - new Date(iso)) / 1000);
   if (secs < 60)   return `${secs}s ago`;
   if (secs < 3600) return `${Math.floor(secs/60)}m ago`;
-  return `${Math.floor(secs/3600)}h ago`;
+  if (secs < 172800) return `${Math.floor(secs/3600)}h ago`;          // up to 2 days in hours, then days ("92d", not "2208h")
+  return `${Math.floor(secs/86400)}d ago`;
+}
+
+// An open finding not seen for this long is probably history rather than something going on now.
+const QUIET_DAYS = 7;
+function quietBadge(t) {
+  if (t.status !== 'active') return '';
+  const last = new Date(t.last_seen || t.timestamp);
+  const days = Math.floor((Date.now() - last) / 86400000);
+  if (!(days >= QUIET_DAYS)) return '';
+  return `<span class="quiet-badge" title="${esc('Not seen since ' + last.toLocaleString() + '. Still open, but nothing new has been reported for ' + days + ' days: resolve it if it has been dealt with.')}">quiet ${days}d</span>`;
 }
 
 // ═══════════════════════════════════════
@@ -2460,8 +2654,9 @@ function da(fn, args, pass) {
 function toggleOpen(el) { el.classList.toggle('open'); }
 function clickElement(id) { const e = document.getElementById(id); if (e) e.click(); }
 SSAI.register({ allowlistGroup, approveRemediation, clickElement, closeIdentify, identifyThreat, rejectRemediation, setFilter,
-                setHomeFindingsFilter, setHomeTab, setMode, showFindingDetails, showHelp, signOut, threatActionGroup,
-                toggleGearMenu, toggleHomeTech, toggleOpen, uploadScreenshot });
+                setHomeFindingsFilter, setHomeTab, setMode, setRemediationDays, showFindingDetails, showHelp, signOut,
+                threatActionGroup, toggleGearMenu, toggleHomeTech, toggleOpen, undoAutoAction, undoMachineAction,
+                uploadScreenshot });
 </script>
 </body>
 </html>

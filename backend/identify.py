@@ -67,9 +67,10 @@ def extract_host(raw):
             return None
     else:
         host = re.split(r'[/?#]', s, 1)[0]
-        if host.count(':') == 1:
+        if host.startswith('['):                   # [IPv6] or [IPv6]:port ("[2001:db8::1]:443" used to come out unidentifiable)
+            host = host[1:].split(']', 1)[0] if ']' in host else ''
+        elif host.count(':') == 1:
             host = host.split(':')[0]
-        host = host.strip('[]')
     host = host.lower().rstrip('.')
     if not host:
         return None
@@ -267,11 +268,13 @@ def merge_device(pihole, arp, oui=oui_vendor):
     """One device record from whatever sources knew the address (Pi-hole preferred, ARP as the fallback)."""
     dev = dict(pihole or {})
     sources = ['Pi-hole'] if pihole else []
+    is_mac = re.compile(r'^[0-9a-f]{2}(:[0-9a-f]{2}){5}$', re.I).match
     if arp:
         sources.append('ARP')
-        dev.setdefault('mac', arp['mac'])
+        if not is_mac(dev.get('mac') or ''):          # Pi-hole writes "ip-<address>" when it never saw a MAC: ARP's real one wins
+            dev['mac'] = arp['mac']
     mac = dev.get('mac')
-    if mac and re.match(r'^[0-9a-f]{2}(:[0-9a-f]{2}){5}$', mac, re.I):
+    if mac and is_mac(mac):
         mac = dev['mac'] = mac.lower()
         flags = mac_flags(mac)
         dev['randomized_mac'] = flags['randomized']

@@ -193,6 +193,25 @@ def consensus_of(threat):
     return c if reusable_consensus(c) else None
 
 
+def verdict_epoch(threat, consensus=None):
+    """When the panel reached this threat's verdict (seconds since the epoch), or None.
+
+    The verdict's own record says so: the last timed step of its `flow`. A verdict from before flows were kept falls back to
+    when the finding was first seen, which is never later than the verdict. The threat's `timestamp` is NOT the verdict's
+    time: finding memory moves it to now on every re-alert, so a week-old "benign" on a finding that kept re-alerting looked
+    fresh and was replayed for as long as the finding stayed noisy (2026-11-28)."""
+    if not isinstance(threat, dict):
+        return None
+    c = consensus if consensus is not None else consensus_of(threat)
+    steps = ((c or {}).get('flow') or {}).get('steps') if isinstance((c or {}).get('flow'), dict) else None
+    if isinstance(steps, list):
+        for step in reversed(steps):
+            at = _epoch(step.get('at')) if isinstance(step, dict) else None
+            if at is not None:
+                return at
+    return _epoch(threat.get('first_seen')) or _epoch(threat.get('timestamp'))
+
+
 def mark_recalled(consensus, entry, now=None):
     """A copy of a remembered consensus, labelled so nobody mistakes it for a fresh panel run."""
     out = copy.deepcopy(consensus)           # a deep copy: labels added later (local proof, flow) must not leak back into the cache
@@ -259,7 +278,7 @@ class RecallCache:
             if not isinstance(t, dict):
                 continue
             c = consensus_of(t)
-            at = _epoch(t.get('timestamp'))
+            at = verdict_epoch(t, c)
             if c is not None and at is not None and self.put(t.get('url'), t.get('type'), c, t.get('id'), at):
                 n += 1
         return n

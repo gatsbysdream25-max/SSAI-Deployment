@@ -387,6 +387,26 @@ class Settings_and_wiring(unittest.TestCase):
         down = hub.HubClient(config.Settings(api='http://h/api', node_id='n', token='t'), lambda *a: (0, {}))
         self.assertEqual(down.fetch_actions(), [])
 
+    def test_a_result_the_hub_did_not_take_is_sent_again_before_the_next_poll(self):
+        """(2026-11-28) A result sent while the hub was unreachable was lost: the hub closed the action as failed."""
+        answers, seen = {'up': False}, []
+
+        def transport(method, url, payload, token):
+            seen.append(url.rsplit('/api', 1)[1])
+            if not answers['up']:
+                return 0, {}
+            return (404, {}) if url.endswith('/3/result') else (200, {'actions': []} if url.endswith('/poll') else {})
+        client = hub.HubClient(config.Settings(api='http://h/api', node_id='n', token='t'), transport)
+        self.assertFalse(client.report_action(2, True, 'rules added'))
+        self.assertFalse(client.report_action(3, True, 'undone', undone=True))
+        client.fetch_actions()                                     # still down: both wait, in order
+        self.assertEqual([a for a, _ in client.reports_waiting], [2, 3])
+        answers['up'] = True
+        seen.clear()
+        client.fetch_actions()
+        self.assertEqual(seen, ['/node/actions/2/result', '/node/actions/3/result', '/node/actions/poll'])
+        self.assertEqual(list(client.reports_waiting), [])           # a 404 is final, not retried for ever
+
     def test_the_runner_starts_the_responder_on_its_own_thread(self):
         started = threading.Event()
 

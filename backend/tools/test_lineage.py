@@ -143,7 +143,45 @@ class Version(unittest.TestCase):
         with mock.patch.dict(os.environ, {'SSAI_VERSION': 'v9'}):
             self.assertEqual(L.code_version(), 'v9')
 
-    def test_git_checkout_is_read_without_running_git(self):
+    def test_ledger_data_commits_do_not_change_the_code_version(self):
+        """The threat ledger commits threats/known_threats.json every hour; that is data, not a new code version."""
+        import shutil
+        import subprocess
+        if not shutil.which('git'):
+            self.skipTest('git not installed')
+        repo = tempfile.mkdtemp()
+
+        def git(*args):
+            return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                                   '-c', 'commit.gpgsign=false'] + list(args), capture_output=True, text=True, check=True).stdout.strip()
+
+        def commit(path, text, msg):
+            full = os.path.join(repo, path)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w') as f:
+                f.write(text)
+            git('add', path)
+            git('commit', '-q', '-m', msg)
+            return git('rev-parse', 'HEAD')
+
+        git('init', '-q')
+        code = commit('backend/app.py', 'v1', 'code')
+        commit('threats/known_threats.json', '[1]', 'threat-intel: 1 new')
+        head = commit('threats/known_threats.json', '[1, 2]', 'threat-intel: 1 new')
+        self.assertEqual(L._head_commit(repo), head)
+        self.assertEqual(L._last_code_commit(repo, head), code)
+        with mock.patch.dict(os.environ, {'SSAI_VERSION_IGNORE_PATHS': ''}):         # an empty list: plain HEAD again
+            self.assertEqual(L._last_code_commit(repo, head), head)
+        code2 = commit('backend/app.py', 'v2', 'code change')
+        self.assertEqual(L._last_code_commit(repo, code2), code2)
+
+    def test_without_git_the_head_commit_is_used(self):
+        L._code_commit_cache.clear()
+        with mock.patch.object(L.subprocess, 'run', side_effect=FileNotFoundError('git')):
+            self.assertEqual(L._last_code_commit('/nowhere', 'a' * 40), 'a' * 40)
+        L._code_commit_cache.clear()
+
+    def test_a_git_checkout_gives_a_12_character_commit(self):
         with mock.patch.dict(os.environ, {'SSAI_VERSION': ''}):
             v = L.code_version()
         # A git checkout gives the 12-character commit; a release package gives its VERSION file, e.g. 'v0.1.2 (df1ec3a4ee60)'.

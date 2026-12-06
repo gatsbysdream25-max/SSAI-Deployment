@@ -100,6 +100,22 @@ class MicrosoftSettings(unittest.TestCase):
         self.assertEqual(self.read(self.env), 'SSAI_API_KEY=keep-me\n')
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'copilot', '.env')))
 
+    def test_a_field_that_is_not_text_is_refused_and_writes_nothing(self):
+        for body in ({'tenant_id': 5}, {'app_id': ['x']}, {'audience': {'a': 1}}, {'approvers': 7}, {'hub_url': True},
+                     {'generate_key': 'false'}):
+            self.assertEqual(self.post(body).status_code, 400, body)
+        self.assertEqual(self.read(self.env), 'SSAI_API_KEY=keep-me\n')
+
+    def test_saving_only_the_hub_address_also_gives_the_bot_the_lane_key(self):
+        """(2026-11-28) The address was added after the key check, so the bot's file got the address but no key."""
+        r = self.post({'hub_url': 'http://192.168.1.10:5000'})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        bot = self.read(os.path.join(self.dir, 'copilot', '.env'))
+        self.assertIn('SSAI_HUB_URL=http://192.168.1.10:5000', bot)
+        key = [ln.split('=', 1)[1] for ln in bot.splitlines() if ln.startswith('SSAI_COPILOT_KEY=')]
+        self.assertEqual(len(key), 1)
+        self.assertIn(f'SSAI_COPILOT_KEY={key[0]}', self.read(self.env))
+
     def test_clear_removes_every_microsoft_setting(self):
         self.post({'tenant_id': TENANT, 'app_id': APP, 'app_secret': SECRET, 'approvers': PERSON})
         r = self.post({'clear': True})
