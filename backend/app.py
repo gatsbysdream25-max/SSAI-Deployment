@@ -249,11 +249,19 @@ app.register_blueprint(taxii_bp)                                   # /taxii2/: r
 # ─── Standard endpoints ──────────────────────────────────────────────────────
 @app.route("/health")
 def health():
-    return jsonify({
+    """Public. hub_id (hub_identity.py, not a secret) lets a node recognise its own hub at a new address; a node that finds
+    it still checks the hub's signature before trusting it."""
+    import hub_identity
+    out = {
         "service": "swarmsentinel-backend",
         "status":  "healthy",
         "version": "0.3.0-patent-pending",
-    })
+    }
+    if os.environ.get("SSAI_ROLE", "hub") != "node":
+        hub_id = hub_identity.safe_identity().get("hub_id")
+        if hub_id:
+            out["hub_id"] = hub_id
+    return jsonify(out)
 
 
 @app.route("/")

@@ -215,7 +215,7 @@ class StatusCommand(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn('cannot reach its hub', r.stdout)
         self.assertIn('14 finding(s)', r.stdout)
-        self.assertIn('--hub-url http://NEW-ADDRESS:5000', r.stdout)
+        self.assertIn('sudo ssai-hub set http://NEW-ADDRESS:5000', r.stdout)
 
     def test_refused_credential(self):
         url = NodePreflight.serve(self, 200)

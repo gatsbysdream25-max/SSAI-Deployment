@@ -30,6 +30,7 @@ ANONYMOUS = {
     ('GET', '/api/stats'), ('GET', '/api/status/'), ('GET', '/api/cloud_status'),
     ('GET', '/login/sso'), ('GET', '/login/sso/callback'),   # start and finish a single sign-on; the callback checks state, nonce and the ID token itself
     ('POST', '/api/node/register'),               # public by design: it checks a single-use enrollment code itself
+    ('GET', '/api/hub/identity'), ('POST', '/api/hub/prove'),   # the hub's public key and a signed challenge: nothing secret
 }
 # Threat data and the deployment's posture: a signed-in admin, the admin key, or the display's viewer key
 # (SSAI_VIEWER_KEY in the X-SSAI-Viewer header, added by the kiosk's proxy). Anonymous callers and node tokens are refused.

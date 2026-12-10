@@ -22,7 +22,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 _LOCK = threading.Lock()
-_CONTACT = {"hub_ok_at": None, "hub_error": None, "hub_error_at": None, "credential_refused_at": None}
+_CONTACT = {"hub_ok_at": None, "hub_error": None, "hub_error_at": None, "credential_refused_at": None,
+            "hub_moved_from": None, "hub_moved_at": None}
 
 
 def path() -> str:
@@ -52,6 +53,12 @@ def hub_unreachable(error: BaseException) -> None:
     text = f"{type(error).__name__}: {error}"
     with _LOCK:
         _CONTACT["hub_error"], _CONTACT["hub_error_at"] = text[:300], _now()
+
+
+def hub_moved(old: str, new: str) -> None:
+    """The hub finder (hub_finder.py) found this machine's hub at a new address and switched to it."""
+    with _LOCK:
+        _CONTACT["hub_moved_from"], _CONTACT["hub_moved_at"] = old[:200], _now()
 
 
 def contact() -> dict:

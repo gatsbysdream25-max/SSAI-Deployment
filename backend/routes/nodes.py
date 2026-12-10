@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request
 
 import auth as _auth
 import fleet
+import hub_identity
 from models import Agent, EnrollmentCode, Node, Threat, db
 from request_helpers import _clean_list_of_str, _clean_severity, _clean_str, _clean_tier, _utcnow, json_object
 
@@ -80,17 +81,59 @@ def node_register():
     node.token, node.token_hash, node.token_hint = None, _auth.hash_secret(token), token[:8]
     db.session.commit()
     remediation.audit(_audit_path(), action="enroll", ok=True, node=nid, by=ip)
-    return jsonify({"nodeId": nid, "token": token, "apiBase": request.host_url.rstrip("/") + "/api"}), 200
+    out = {"nodeId": nid, "token": token, "apiBase": request.host_url.rstrip("/") + "/api", "hubName": socket.gethostname()}
+    ident = hub_identity.safe_identity()             # the node pins this, to find THIS hub again if its address changes
+    if ident:
+        out.update(hubId=ident["hub_id"], hubPublicKey=ident["public_key"])
+    return jsonify(out), 200
 
 
 @nodes_bp.route("/api/node/heartbeat", methods=["POST"])
 def node_heartbeat():
+    import remediation
     who = _auth.identity()
     if who is None or who.kind != "node":
         return jsonify({"ok": False, "error": "a node credential is required"}), 401
     if _auth.node_rate_limited(who.node):
         return jsonify({"error": "rate limited"}), 429
+    # A node that found this hub at a new address says where it used to look (ssai-hub, or on its own): keep a record.
+    data = request.get_json(silent=True)
+    moved = _clean_str(data.get("movedFrom"), 200) if isinstance(data, dict) and isinstance(data.get("movedFrom"), str) else ""
+    if moved:
+        how = "found-automatically" if data.get("how") == "auto" else "set-by-hand"
+        remediation.audit(_audit_path(), action="node-moved", ok=True, node=who.node.node_id, old_hub_address=moved,
+                          new_hub_address=request.host_url.rstrip("/"), how=how, by=_auth.client_ip())
     return jsonify({"ok": True})                     # identity() has already refreshed last_seen
+
+
+# ─── This hub's identity (hub_identity.py): how a node recognises its own hub at a new address ──────────────────────
+@nodes_bp.route("/api/hub/identity", methods=["GET"])
+def hub_identity_info():
+    """Public: the hub's id and public key (neither is a secret) and its computer name."""
+    ident = hub_identity.safe_identity()
+    if not ident:
+        return jsonify({"error": "this hub has no identity key (instance folder not writable?)"}), 503
+    return jsonify({**ident, "name": socket.gethostname()})
+
+
+@nodes_bp.route("/api/hub/prove", methods=["POST"])
+def hub_prove():
+    """Public: sign a node's fresh random challenge, so the node can tell this hub from an impostor BEFORE it sends its
+    credential. Only "ssai-hub-proof/1\\0" + challenge is ever signed. Rate-limited per address."""
+    if _rate_limited("hub-prove"):
+        return jsonify({"error": "rate limited"}), 429
+    data = request.get_json(silent=True)
+    challenge = data.get("challenge") if isinstance(data, dict) else None
+    if not isinstance(challenge, str) or not 32 <= len(challenge) <= 128:
+        return jsonify({"error": "challenge: 16 to 64 random bytes, in hex"}), 400
+    try:
+        raw = bytes.fromhex(challenge)
+    except ValueError:
+        return jsonify({"error": "challenge: 16 to 64 random bytes, in hex"}), 400
+    ident = hub_identity.safe_identity()
+    if not ident:
+        return jsonify({"error": "this hub has no identity key"}), 503
+    return jsonify({**ident, "signature": hub_identity.prove(raw)})
 
 
 @nodes_bp.route("/api/nodes", methods=["GET"])

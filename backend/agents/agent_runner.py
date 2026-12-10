@@ -2972,6 +2972,19 @@ if __name__ == '__main__':
     _env_file_changed()  # baseline mtime — startup already read .env once via EnvironmentFile
     _runner_tick(sum(1 for t in running.values() if t.is_alive()), len(running))   # status file + waiting findings now
 
+    # Finding the hub again after its address changes (2026-12-09): the hub announces itself, a node looks for it.
+    hub_watch = None
+    try:
+        import hub_finder
+        if ROLE == 'node':
+            hub_watch = hub_finder.HubWatch(node_status.contact, logging.getLogger('hub_finder'))
+        else:
+            import hub_beacon
+            if hub_beacon.enabled():
+                hub_beacon.Beacon(logging.getLogger('hub_beacon')).start()
+    except Exception as e:                                    # noqa: BLE001 -- never stops the agents
+        log.warning(f'hub finder/beacon not started: {e}')
+
     log.info('All enabled agents running. Ctrl+C to stop.')
     try:
         while True:
@@ -2980,6 +2993,11 @@ if __name__ == '__main__':
             alive = sum(1 for t in running.values() if t.is_alive())
             log.info(f'Heartbeat: {alive}/{len(running)} agents alive')
             _runner_tick(alive, len(running))
+            if hub_watch is not None:
+                try:
+                    hub_watch.tick()
+                except Exception as e:                    # noqa: BLE001
+                    _warn_api('hub finder', e)
             swarm_agent = running.get('SwarmConsensusAgent')
             if _env_file_changed():          # on every machine: a node has no AI panel but does have a credential
                 if _load_dotenv is not None:

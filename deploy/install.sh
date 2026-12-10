@@ -37,12 +37,14 @@ Usage: deploy/install.sh [options]
   --no-start             install but do not start the services
   --no-packages          do not install missing system packages (python3-venv, curl, git, nmap, ...) with apt; just report them
   --no-launcher          hub only: do not add the "SwarmSentinel" entry to the applications menu and the Desktop folder
+  --no-mdns              do not install avahi (hub) / libnss-mdns (node), which let a node find its hub as NAME.local
+                         after the hub's address changes (it can still find it by the hub's beacon; see ssai-hub)
   --dry-run              show what would happen and change nothing
   -h, --help             this text
 EOF
 }
 
-ROLE=hub PORT=5000 BIND="" USER_NAME="" HUB_URL="" ENROLL_CODE="${SSAI_ENROLL_CODE:-}" ENROLL_CODE_FILE="" RE_ENROLL=0 NODE_ID="" WHEELHOUSE="" STANDALONE=0 AUTOUPDATE=0 RETENTION=1 SYSTEMD=1 SUDOERS=1 START=1 PACKAGES=1 LAUNCHER=1 DRY=0
+ROLE=hub PORT=5000 BIND="" USER_NAME="" HUB_URL="" ENROLL_CODE="${SSAI_ENROLL_CODE:-}" ENROLL_CODE_FILE="" RE_ENROLL=0 NODE_ID="" WHEELHOUSE="" STANDALONE=0 AUTOUPDATE=0 RETENTION=1 SYSTEMD=1 SUDOERS=1 START=1 PACKAGES=1 LAUNCHER=1 MDNS=1 DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --role) ROLE="${2:-}"; shift 2 ;;
@@ -63,6 +65,7 @@ while [ $# -gt 0 ]; do
     --no-start) START=0; shift ;;
     --no-packages) PACKAGES=0; shift ;;
     --no-launcher) LAUNCHER=0; shift ;;
+    --no-mdns) MDNS=0; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -124,6 +127,11 @@ say "SwarmSentinel install: role=$ROLE dir=$REPO user=$USER_NAME$([ "$DRY" = 1 ]
 install_missing_packages() {
   local wanted="python3 python3-venv python3-pip curl git nmap iproute2 procps sudo ca-certificates" missing="" pkg
   [ "$ROLE" != hub ] || wanted="$wanted ufw"          # installed, not switched on: the dashboard's "block this address" needs it
+  # A node finds its hub as HUBNAME.local after the hub's address changes: the hub publishes its name (avahi), the node
+  # can look such names up (libnss-mdns). Not inside WSL, where the hub serves this machine only.
+  if [ "$MDNS" = 1 ] && ! grep -qi microsoft /proc/version 2>/dev/null; then
+    if [ "$ROLE" = hub ]; then wanted="$wanted avahi-daemon"; else wanted="$wanted libnss-mdns"; fi
+  fi
   for pkg in $wanted; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
   [ -n "$missing" ] || return 0
   if [ "$PACKAGES" = 0 ] || [ "$(id -u)" != 0 ] || ! command -v apt-get >/dev/null; then
@@ -260,6 +268,19 @@ if [ "$ROLE" = node ]; then
       set_env SSAI_API_KEY "$(printf '%s\n' "$creds" | sed -n 2p)"
       set_env SSAI_NODE_ID "$NODE_ID"
       echo "   enrolled as '$NODE_ID'"
+      # Which hub this is (v0.1.13+ hubs): lets the machine find the SAME hub again if its address changes (ssai-hub).
+      # An older hub sends none; the machine then learns it the first time it reaches a newer one.
+      pin="$(printf '%s' "$json" | "$PY" -c 'import json,re,sys
+d = json.load(sys.stdin)
+i, k, n = d.get("hubId", ""), d.get("hubPublicKey", ""), d.get("hubName", "")
+ok = lambda v, p: isinstance(v, str) and re.fullmatch(p, v)
+print(i if ok(i, "[0-9a-f]{32}") else ""); print(k if ok(k, "[A-Za-z0-9+/=]{40,60}") else ""); print(n if ok(n, "[A-Za-z0-9._-]{1,253}") else "")' 2>/dev/null || true)"
+      if [ -n "$(printf '%s\n' "$pin" | sed -n 2p)" ]; then
+        set_env SSAI_HUB_ID "$(printf '%s\n' "$pin" | sed -n 1p)"
+        set_env SSAI_HUB_PUBKEY "$(printf '%s\n' "$pin" | sed -n 2p)"
+        [ -z "$(printf '%s\n' "$pin" | sed -n 3p)" ] || set_env SSAI_HUB_NAME "$(printf '%s\n' "$pin" | sed -n 3p)"
+        echo "   saved the hub's identity: this machine can find it again if the hub's address changes"
+      fi
     fi
   fi
 fi
@@ -292,6 +313,8 @@ if [ "$ROLE" = hub ]; then
   add_env SECRET_KEY "$(rand)"
   add_env SSAI_API_KEY "$(rand)"
   add_env SSAI_VIEWER_KEY "$(rand)"      # read-only: for a wall display's proxy (X-SSAI-Viewer header); see deploy/README.md
+  # The agent runner's hub beacon needs the port, and stays quiet when the dashboard listens on this machine only.
+  if [ "$DRY" = 1 ]; then echo "   [dry-run] .env: set SSAI_PORT, SSAI_BIND"; else set_env SSAI_PORT "$PORT"; set_env SSAI_BIND "$BIND"; fi
   if [ "$STANDALONE" = 1 ]; then
     add_env OLLAMA_URL "http://127.0.0.1:11434"     # the models run on this machine (deploy/local-ai.sh)
     add_env SSAI_MIN_VOTERS 2                       # two local models are the whole panel here; see docs/consensus-operating-guide.md
@@ -381,6 +404,10 @@ if [ "$ROLE" = hub ] && [ "$DRY" = 0 ] && [ "$(id -u)" = 0 ] && command -v ufw >
   done
   ufw status 2>/dev/null | grep -qi "status: active"     || echo "   Firewall:    ufw is installed but switched off. Blocking a bad address from the dashboard needs it on (allow SSH first if you use it): sudo ufw enable"
 fi
+# A node with ufw switched on would drop its hub's beacon (UDP 5099), the way it finds the hub after the hub's address changes.
+if [ "$ROLE" = node ] && [ "$DRY" = 0 ] && [ "$(id -u)" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -qi "status: active"; then
+  ufw allow in proto udp to any port 5099 comment 'SwarmSentinel hub beacon' >/dev/null 2>&1 && echo "   firewall: allowed the hub's beacon (UDP 5099)"
+fi
 
 # ── 7. start and verify ─────────────────────────────────────────────────────
 if [ "$SYSTEMD" = 1 ] && [ "$START" = 1 ] && [ "$DRY" = 0 ]; then
@@ -423,6 +450,8 @@ fi
 if [ "$SYSTEMD" = 1 ] && [ "$DRY" = 0 ] && [ "$(id -u)" = 0 ] && [ -d /usr/local/bin ]; then
   chmod 755 "$REPO/deploy/status.sh" 2>/dev/null || true
   ln -sf "$REPO/deploy/status.sh" /usr/local/bin/ssai-status && echo "   added the ssai-status command"
+  chmod 755 "$REPO/deploy/hub.sh" 2>/dev/null || true
+  ln -sf "$REPO/deploy/hub.sh" /usr/local/bin/ssai-hub && echo "   added the ssai-hub command"
 fi
 
 # ── 7b. hub: a menu entry and a Desktop icon that open the dashboard (only where the person has a desktop) ──
@@ -476,7 +505,8 @@ if [ "$ROLE" = hub ]; then
   command -v ufw >/dev/null && echo "                (IPv6 LAN too: sudo ufw allow from fe80::/10 to any port $PORT, and your fd00::/8 range if you use one)"
 else
   echo "   This machine reports to $HUB_URL as '${NODE_ID:-$(hostname)}'. Look for it on the hub's dashboard."
-  echo "   Hub address changed? Run this install again with the new --hub-url (no new code needed; the credential is kept)."
+  echo "   Hub address changed? This machine looks for its hub by itself (by name and by the hub's beacon). By hand:"
+  echo "                   sudo ssai-hub set http://NEW-ADDRESS:$PORT   (no new code needed; the credential is kept)"
 fi
 command -v ssai-status >/dev/null && echo "   Check on this machine any time:  ssai-status"
 # What this machine can honestly protect, from its memory, disk, tools and AI models (backend/agents/capability.py).

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-09 (v0.1.13): a machine finds its own hub again after the hub's address changes
+
+Lab test, 2026-12-09: the lab's DHCP gave the hub VM a new address, and its node kept calling the old one with no way back
+but a new enrollment code.
+
+- **`ssai-hub`**, a new command on every machine. `ssai-hub` shows where the machine reports and which hub it trusts;
+  `sudo ssai-hub set http://NEW-ADDRESS:5000` moves it to the hub's new address after checking the hub; `sudo ssai-hub
+  find [--scan]` looks for it now. The credential is kept: no new code, no reinstall.
+- **Every hub has a permanent identity**: an Ed25519 key made once (`backend/instance/hub_identity.key`, owner-only).
+  `/health` shows its id; `GET /api/hub/identity` its public key; `POST /api/hub/prove` signs a node's fresh random
+  challenge. A node saves the hub's id and key when it enrolls (an older node learns them the first time it reaches its
+  hub on this version), and sends its credential to a new address only after that address proves it holds the key. A
+  machine that copies the hub id from a beacon or from /health gets nothing.
+- **A node looks for its hub by itself** when the hub has not answered for 90 s (then every 2, 4, 8 ... up to 15 min):
+  the saved address, the hub's computer name, NAME.local (mDNS), then the hub's beacon. Scanning the local /24 for port
+  5000 is off unless `SSAI_HUB_SCAN=1` (or `ssai-hub find --scan`), because a scan can set off a campus network's alarms.
+  It switches only when the hub accepts its credential, writes the new address to `.env`, shows "hub moved" in
+  `ssai-status`, and the hub's audit log records `node-moved`.
+- **The hub's beacon**: the hub's agent runner broadcasts "hub <id>, port 5000" on UDP 5099 every 10 s. It is off when the
+  dashboard listens on the machine only (WSL, `--standalone`) or with `SSAI_BEACON=0`. The installer lets UDP 5099 in on
+  a node whose ufw is on.
+- The installer adds avahi-daemon (hub) and libnss-mdns (node) for NAME.local lookups (`--no-mdns` to skip), and writes
+  `SSAI_PORT` and `SSAI_BIND` to a hub's `.env` for the beacon.
+
 ## 2026-12-06 (v0.1.12): Remediation tab, a Windows hub other PCs can report to, install test fixes
 
 ### Adding a machine (a node)

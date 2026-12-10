@@ -88,7 +88,8 @@ if [ -n "$HUB" ] && command -v curl >/dev/null; then
     printf '   %-16s %s %s\n' "hub" "$HUB" "$(red "does not answer")"
     if [ "$ROLE" = node ]; then
       problem "this machine cannot reach its hub. Is the hub on? (on the hub: ssai-status)  Did its address change? (on the hub: hostname -I)"
-      echo "     If the address changed:  sudo $REPO/deploy/install.sh --role node --hub-url http://NEW-ADDRESS:5000"
+      echo "     This machine looks for its hub by itself after about 2 minutes. To look now:  sudo ssai-hub find"
+      echo "     Or give the new address:  sudo ssai-hub set http://NEW-ADDRESS:5000"
       case " $(hostname -I 2>/dev/null) " in *" 10.0.2.15 "*)
         echo "     VirtualBox: this VM is on the default NAT (10.0.2.15), where VMs cannot reach each other. Use a NAT Network or Bridged Adapter." ;;
       esac
@@ -104,6 +105,8 @@ if [ -f "$STATUS" ]; then
   if [ -n "$err_at" ] && { [ -z "$ok_at" ] || [[ "$err_at" > "$ok_at" ]]; }; then
     printf '   %-16s %s: %s\n' "last failure" "$(ago "$err_at")" "$(field hub_error | cut -c1-140)"
   fi
+  moved_at="$(field hub_moved_at)"
+  [ -z "$moved_at" ] || printf '   %-16s %s\n' "hub moved" "$(ago "$moved_at"): found it by itself (it was at $(field hub_moved_from))"
   if [ -n "$(field credential_refused_at)" ]; then
     problem "the hub refuses this machine's credential (revoked?). Get a new code from the hub admin, then: sudo $REPO/deploy/install.sh --role node --hub-url $HUB --re-enroll --enroll-code CODE"
   fi
