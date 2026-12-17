@@ -37,8 +37,9 @@
   Windows' Task Scheduler, never by SwarmSentinel). Without it the hub starts when you sign in.
 
 .PARAMETER SkipModels
-  A hub normally also downloads local AI models sized to the PC's memory (about 17 GB with 16 GB of memory or more), so the AI
-  panel works with no cloud keys. -SkipModels leaves that out; deploy/get-models.sh does it later.
+  A hub normally also downloads local AI models sized to the PC's memory (about 12 GB with 16 GB of memory or more: gemma4:12b
+  and hermes3), so the AI panel has local voices from the start. Add a free Groq key for the third voice a full verdict needs.
+  -SkipModels leaves the download out; deploy/get-models.sh does it later.
 
 .PARAMETER CheckOnly
   Only look and report what would happen. Changes nothing. Run this first.
@@ -206,7 +207,8 @@ function Install-SwarmSentinel {
     Invoke-InUbuntu "rm -rf /opt/ssai-src && mkdir -p /opt/ssai-src && tar xzf '$linuxPath' -C /opt/ssai-src"
     # The package was unpacked by root, but the installer builds as the service account (ssai), which must own the folder.
     Invoke-InUbuntu "chown -R ssai:ssai /opt/ssai-src"
-    $options = "--user ssai --role $Role"
+    # --no-models: this script downloads the models itself just below, so -SkipModels keeps working and the step is named.
+    $options = "--user ssai --role $Role --no-models"
     # Inside WSL the hub listens on this PC only by default. A hub that other PCs report to must listen on all of
     # Ubuntu's addresses; the Windows firewall rules added in step 5 limit it to your local network.
     if ($Role -eq "hub" -and -not $LocalOnly) { $options += " --bind 0.0.0.0" }

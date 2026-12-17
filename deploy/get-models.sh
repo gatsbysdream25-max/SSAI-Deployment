@@ -3,7 +3,7 @@
 #
 #   sudo deploy/get-models.sh                      pick models by this machine's memory, install Ollama, pull them, switch them on
 #   sudo deploy/get-models.sh --dry-run            say what it would do and change nothing
-#   sudo deploy/get-models.sh --models "hermes3 mistral"     choose the models yourself
+#   sudo deploy/get-models.sh --models "gemma4:12b"         choose the models yourself
 #   sudo deploy/get-models.sh --user NAME          the account SwarmSentinel runs as (default: the user who ran sudo)
 #
 # Use this on a normal connected machine. (deploy/local-ai.sh is the offline twin: it copies models from a USB kit.)
@@ -38,10 +38,15 @@ ram_gb() {
 RAM=$(ram_gb)
 FREE_GB=$(df -BG --output=avail "$REPO" | tail -1 | tr -dc '0-9')
 
-# ── which models? Three local voices let the panel reach its normal minimum of 3 voters without any cloud help. ──
+# ── which models? Only ones that measured well (2026-12-14). Mistral used to be picked as a third local voice, but it hedged
+# on nearly everything (strict recall 20%, measured 2026-09-19) and config/ai_models.json says to keep it off; under the
+# majority rule a hedger pushes verdicts toward "suspicious". gemma4:12b measured best of the local models (F1 96.4 on 80
+# indicators, 2026-10-15). hermes3 catches a lot but raises false alarms, so it is the second voice, not the first.
+# Two local voices plus one free cloud voice (Groq) make the panel's minimum of 3. With no cloud key, verdicts say
+# "degraded" until a third voice is added: that is the honest label, not a fault.
 if [ -z "$MODELS" ]; then
-  if   [ "$RAM" -ge 15 ]; then MODELS="hermes3 mistral gemma4:12b"     # about 17 GB of disk, one in memory at a time
-  elif [ "$RAM" -ge 8 ];  then MODELS="hermes3 mistral"                # about 9 GB of disk, taking turns
+  if   [ "$RAM" -ge 15 ]; then MODELS="gemma4:12b hermes3"             # about 12 GB of disk, one in memory at a time
+  elif [ "$RAM" -ge 8 ];  then MODELS="hermes3"                        # about 5 GB of disk; gemma4:12b needs more memory than this
   else die "only $RAM GB of memory: too little for a useful local model. Use free cloud keys instead (Settings, AI models and API keys)"
   fi
 fi
