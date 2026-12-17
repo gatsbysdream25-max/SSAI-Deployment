@@ -121,7 +121,10 @@ class Advice(unittest.TestCase):
     def test_advice_follows_memory(self):
         self.assertIn("no local models", cap._model_advice(2)[0])
         self.assertIn("one small", cap._model_advice(4)[0])
-        self.assertIn("hermes3 and mistral", cap._model_advice(8)[0])
+        self.assertIn("hermes3", cap._model_advice(8)[0])
+        self.assertIn("gemma4:12b and hermes3", cap._model_advice(16)[0])
+        for ram in (8, 16, 64):                                   # measured as a hedger (2026-09-19): never suggested
+            self.assertNotIn("mistral", cap._model_advice(ram)[0])
 
 
 class Probe(unittest.TestCase):

@@ -631,6 +631,16 @@ _OBJECT_AT = re.compile(r'<[\w.]+ object at 0x[0-9a-f]+>:? ?')
 _OUTSIDE_ERRORS = (OSError, RuntimeError, subprocess.SubprocessError)      # requests' errors are OSErrors
 
 
+def _whole_number_setting(name, default, lowest=1):
+    """A whole-number setting from the environment. A missing, unreadable or too-small value falls back to `default`, so
+    a typo in .env cannot switch a limit off."""
+    try:
+        value = int(os.environ.get(name, '').strip() or default)
+    except ValueError:
+        return default
+    return value if value >= lowest else default
+
+
 class BaseAgent(threading.Thread):
     name_id = 'BaseAgent'
     role = 'scanner'
@@ -2014,8 +2024,17 @@ class SwarmConsensusAgent(BaseAgent):
 
     STALE_AFTER_SECONDS = float(os.environ.get('SSAI_PANEL_STALE_MINUTES', '60')) * 60
     FETCH_LIMIT = 25      # findings asked of the hub per severity bucket each cycle (two buckets: high+ and medium)
-    MAX_BATCH = 3         # findings judged per 5-minute cycle: each takes minutes on a CPU-only model, so more would overrun the cycle
-    MAX_ATTEMPTS = 3      # tries per finding before the agent gives up on it (a person still sees it, marked unjudged)
+    # How many findings the panel is ASKED about per 5-minute cycle (2026-12-14). It used to be a flat 3, which held every
+    # network to 36 new findings an hour, and a finding that only reused an earlier verdict still took one of the 3 places.
+    # Now: a reused verdict costs no panel time and never counts. The panel is asked about at least PANEL_BATCH findings
+    # (3 by default: on a CPU-only model each takes minutes), then keeps going only while less than CYCLE_SHARE of the cycle
+    # has been used, so a fast panel (cloud voices or a GPU) clears a busy queue and a slow one stops where it always did.
+    # PANEL_BATCH_MAX is the hard ceiling either way, so a burst of findings cannot turn into a burst of paid API calls.
+    PANEL_BATCH = _whole_number_setting('SSAI_PANEL_BATCH', 3)
+    PANEL_BATCH_MAX = max(PANEL_BATCH, _whole_number_setting('SSAI_PANEL_BATCH_MAX', 10))
+    CYCLE_SHARE = 0.6     # the rest of the cycle is left for the health report, so one slow cycle does not run into the next
+    _clock = staticmethod(time.monotonic)        # the tests replace it to play a slow panel without waiting minutes
+    MAX_ATTEMPTS = 3      # tries per finding before the agent gives up on it (the finding is then marked "AI panel gave up")
 
     def _check_stale(self, waiting):
         """Audit F-10: if findings are waiting and the panel has judged none for an hour, say so LOUDLY. A panel that has quietly
@@ -2070,9 +2089,8 @@ class SwarmConsensusAgent(BaseAgent):
             self._refresh_lineage()              # cheap (hashes a few small files); catches edits made between cycles
             state_store.store().put(self.name_id, 'last_cycle', datetime.now(timezone.utc).isoformat())
         try:
-            batch, judgeable = self._pick_batch(self._fetch_unjudged())
-            for threat, existing_verdict in batch:
-                self._judge_one(threat, existing_verdict)
+            waiting, judgeable = self._pick_batch(self._fetch_unjudged())
+            self._judge_waiting(waiting)
             self._check_stale(waiting=judgeable)
         except Exception as e:
             self._problem('AI panel cycle', e)
@@ -2099,7 +2117,8 @@ class SwarmConsensusAgent(BaseAgent):
         return threats
 
     def _pick_batch(self, threats):
-        """Choose up to MAX_BATCH findings to judge this cycle. Returns (list of (finding, earlier verdict), how many were judgeable)."""
+        """The findings waiting for a verdict this cycle, newest first. How many of them the panel is asked about is decided
+        in _judge_waiting. Returns (list of (finding, earlier verdict), how many were judgeable)."""
         batch = []
         judgeable = 0                    # waiting AND in scope: older backlog rows are skipped on purpose and must not raise the alarm
         for t in threats:
@@ -2111,9 +2130,24 @@ class SwarmConsensusAgent(BaseAgent):
                 continue
             judgeable += 1
             batch.append((t, existing))
-            if len(batch) >= self.MAX_BATCH:
-                break
         return batch, judgeable
+
+    def _judge_waiting(self, waiting):
+        """Judge the waiting findings in order. A finding whose indicator was judged recently reuses that verdict at once and
+        does not count. The panel is asked about at least PANEL_BATCH findings, then more only while this cycle has time
+        left, never more than PANEL_BATCH_MAX (see the class settings above). Returns how many the panel was asked about."""
+        started = self._clock()
+        budget = _scaled(self.interval) * self.CYCLE_SHARE
+        asked = 0
+        for threat, existing_verdict in waiting:
+            reused = self._recalled(threat)          # already judged? reuse it rather than ask the panel again
+            if reused is None:
+                out_of_time = asked >= self.PANEL_BATCH and self._clock() - started > budget
+                if asked >= self.PANEL_BATCH_MAX or out_of_time:
+                    continue                         # left for the next cycle; later findings may still reuse a verdict
+                asked += 1
+            self._judge_one(threat, existing_verdict, reused)
+        return asked
 
     def _in_scope(self, t):
         """Is this a finding this agent should judge: medium or above, with a readable time, newer than the cutoff?"""
@@ -2145,14 +2179,15 @@ class SwarmConsensusAgent(BaseAgent):
                 existing = {}
         return existing if isinstance(existing, dict) else {}
 
-    def _judge_one(self, threat, existing_verdict):
-        """Take one finding through the whole path: reuse or ask the panel, check it locally, verify it, score it, save it."""
+    def _judge_one(self, threat, existing_verdict, reused=None):
+        """Take one finding through the whole path: reuse or ask the panel, check it locally, verify it, score it, save it.
+        `reused` is an earlier verdict for the same indicator (from _recalled), or None to ask the panel."""
         # Every step this finding goes through is timed and saved with the verdict (finding_flow.py), and the whole
         # path has a time budget so one slow model cannot hold the queue.
         flow = finding_flow.Flow(threat.get('id'))
         flow.enter('ingested', severity=threat.get('severity'), detector=threat.get('detected_by'))
         flow.enter('fingerprint_checked')
-        consensus = self._recalled(threat)       # already judged? reuse it rather than ask the panel again
+        consensus = reused
         flow.note(result='reused an earlier verdict for the same indicator' if consensus else 'new indicator')
         if consensus is None:
             consensus = self._ask_panel(threat, flow)
@@ -2174,6 +2209,7 @@ class SwarmConsensusAgent(BaseAgent):
         if hasattr(self, 'lineage') and 'recalled_from' not in consensus:
             self.lineage.stamp(consensus, self._intel_state())
         merged = dict(existing_verdict)
+        merged.pop('panel_status', None)             # an earlier "gave up" note no longer applies once there is a verdict
         merged['consensus'] = consensus
         self._save_verdict(threat, merged, consensus)
 
@@ -2211,9 +2247,27 @@ class SwarmConsensusAgent(BaseAgent):
                              f'(primary and fallback panels both empty); giving up')
             self._processed.add(tid)
             self._fail_counts.pop(tid, None)
+            self._mark_gave_up(threat, n)
         else:
             self._fail_counts[tid] = n
             self.log.info(f'Threat {tid}: no AI verdict this cycle (attempt {n}/{self.MAX_ATTEMPTS}); will retry')
+
+    def _mark_gave_up(self, threat, attempts):
+        """Write on the finding that the panel gave up on it (2026-12-14). Before this, a finding the panel could not judge looked
+        exactly like one still waiting (a dash in the AI column), so nobody could tell a slow panel from a dead one. The note
+        sits beside any earlier analysis, is not a verdict, and never leads to an action. The finding stays unjudged, so after
+        a restart the panel tries it again. Never raises: the note is for people, and the panel carries on without it."""
+        note = dict(self._prior_verdict(threat))
+        note['panel_status'] = {'status': 'gave_up', 'attempts': attempts,
+                                'at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                                'reason': 'no AI model gave a usable answer'}
+        try:
+            put = SESSION.put(f'{API}/threats/{threat["id"]}', json={'ai_verdict': note}, headers=_headers(), timeout=5)
+        except requests.exceptions.RequestException as e:
+            self.log.warning(f'Could not mark threat {threat["id"]} as given up: {e}')
+            return
+        if put.status_code != 200:
+            self.log.warning(f'Could not mark threat {threat["id"]} as given up: the hub answered HTTP {put.status_code}')
 
     def _save_verdict(self, threat, merged, consensus):
         """Store the verdict on the finding. Only a saved verdict marks the finding judged, so a failed save is retried next cycle."""
@@ -2238,7 +2292,9 @@ class SwarmConsensusAgent(BaseAgent):
             self._beat(provider_health=self.swarm.get_health())
             st = self.recall.stats()
             if st['hits'] or st['misses']:
-                self.log.info(f"Recall: {st['hits']} reused / {st['misses']} asked the panel, {st['entries']} remembered")
+                # "nothing to reuse" rather than "asked the panel": since 2026-12-14 every waiting finding is looked up, including
+                # ones the panel will only reach in a later cycle, so a miss is not a panel call.
+                self.log.info(f"Recall: {st['hits']} reused / {st['misses']} with nothing to reuse, {st['entries']} remembered")
         except Exception:
             # the dashboard health display is a nicety; a failure here must never stop the agent
             pass

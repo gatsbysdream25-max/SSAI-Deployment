@@ -31,7 +31,7 @@
       "kind": "ollama", "model": "hermes3", "endpoint": "http://localhost:11434",
       "name": "Hermes 3 8B (local)", "specialty": "Local Threat Intel", "icon": "🏠",
       "tier": "local", "verified": false, "default_on": false,
-      "notes": "Lighter machines (4.7GB). Measured 80% accuracy / 30% false positives, 40s per answer on CPU."
+      "notes": "Lighter machines (4.7GB). Measured 80% accuracy / 30% false positives, 40s per answer on CPU; 2026-10-15 (80 indicators): high recall, 32.5% false positives. A second voice, not a lead one."
     },
     "ollama-phi4": {
       "kind": "ollama", "model": "phi4:14b", "endpoint": "http://localhost:11434",
@@ -42,8 +42,8 @@
     "ollama-gemma4": {
       "kind": "ollama", "model": "gemma4:12b", "endpoint": "http://localhost:11434",
       "name": "Gemma 4 12B (local)", "specialty": "Local Threat Intel", "icon": "🏠",
-      "tier": "local", "verified": false, "default_on": false,
-      "notes": "About 7.6GB download. Not benchmarked yet: run tools/ai_benchmark.py before turning it on."
+      "tier": "local", "verified": true, "default_on": false,
+      "notes": "About 7.6GB download. Measured 2026-10-15 (80 indicators): F1 96.4, the best local model tested, about 97s per answer on CPU. deploy/get-models.sh picks it on machines with 15GB+ memory."
     },
     "openrouter": {
       "kind": "openai", "model": "qwen/qwen3.8-27b", "endpoint": "https://openrouter.ai/api/v1",

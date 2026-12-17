@@ -302,6 +302,7 @@
     .av-malicious  { background: #3b0616; color: #f9a8d4; border: 1px solid #881337; }
     .av-suspicious { background: #2d1d00; color: #fcd34d; border: 1px solid #92400e; }
     .av-benign     { background: #052a14; color: #6ee7b7; border: 1px solid #065f46; }
+    .av-gaveup     { background: #26221a; color: #fbbf24; border: 1px dashed #a16207; }
 
     .agent-tag   { font-size: 9px; padding: 1px 5px; border-radius: 4px; background: #1e2535; color: var(--text-muted); font-weight: 700; }
     .tag-scout   { background: #042d38; color: var(--scout); }
@@ -1251,7 +1252,7 @@ function renderTable() {
     const t = g.latest;
     const ts     = t.timestamp ? new Date(t.timestamp).toLocaleTimeString() : '—';
     const isNew  = t._isNew; t._isNew = false;
-    const aiCell  = renderAiVerdictCell(t.ai_verdict);
+    const aiCell  = renderAiVerdictCell(t.ai_verdict, t.severity, t.timestamp, t.type || t.category);
     const idsAttr = g.ids.join(',');
     // Allowlist only makes sense for port-identified threats (source ends
     // in ":<port>") — suspicious-port, c2-beacon, etc. Scoped to
@@ -2069,19 +2070,53 @@ function aiDetailHtml(t) {
   return `${votes ? `<div><b>AI votes:</b> ${esc(votes)}${who ? ` (${esc(who)})` : ''}</div>` : ''}${ttps}${notes}${recalled}`;
 }
 
-function renderAiVerdictCell(v) {
-  if (!v) return '<span style="color:var(--text-muted);font-size:9px">—</span>';
+// Findings the AI panel judges (SwarmConsensusAgent._in_scope). Low and info findings are never sent to it.
+// Facts about this machine that are never sent to the panel (findings.NO_VOTE_TYPES; a test keeps the two lists the same).
+const NOT_FOR_THE_PANEL = new Set(['weak-setting', 'missing-patches']);
+const PANEL_SEVERITIES = new Set(['medium', 'high', 'critical']);
+// A medium+ finding with no verdict after this long is no longer "waiting": the panel is far behind, or the finding arrived
+// while the agents were stopped for longer than their catch-up window (SSAI_CONSENSUS_CATCHUP_HOURS, default 24).
+const PANEL_NOT_JUDGED_AFTER_MS = 24 * 3600 * 1000;
+
+// What the AI column says when there is no consensus yet (2026-12-14). It used to be a bare dash for every case, so a
+// finding still in the queue, one the panel gave up on and one never sent to the panel all looked the same.
+function renderNoVerdictCell(v, severity, timestamp, type) {
+  const muted = (text, tip) => `<span style="color:var(--text-muted);font-size:9px;cursor:help" title="${esc(tip)}">${esc(text)}</span>`;
+  const note = v && v.panel_status;
+  if (note && note.status === 'gave_up') {
+    return `<span class="ai-verdict-pill av-gaveup" title="${esc(`No AI model gave a usable answer after ${note.attempts || 'several'} tries`
+      + ` (${note.at || 'time unknown'}). Nothing was done automatically. A person needs to look, and the provider health table`
+      + ` shows which models are down. The panel tries again after a restart.`)}">⚠ AI panel gave up</span>`;
+  }
+  if (NOT_FOR_THE_PANEL.has(String(type || '').toLowerCase())) {
+    return muted('fact, no vote needed', 'SwarmSentinel read this setting on the machine itself, so there is nothing for the AI panel to judge. The finding says how to fix it.');
+  }
+  const sev = String(severity || '').toLowerCase();
+  if (!PANEL_SEVERITIES.has(sev)) {
+    return muted('not sent to AI', 'Low and info findings are not sent to the AI panel. They are only logged, or handled by fixed '
+      + 'rules if a person switched automatic response on.');
+  }
+  const age = timestamp ? Date.now() - new Date(timestamp) : 0;
+  if (age > PANEL_NOT_JUDGED_AFTER_MS) {
+    return muted('⚠ not judged', 'No AI verdict after a day. The panel may be far behind, or this arrived while the agents were '
+      + 'stopped. Nothing was done automatically. A person should look.');
+  }
+  const analyzed = v && v.analysis ? 'one local model looked at this; ' : '';
+  return muted('waiting for AI panel', `${analyzed}the AI panel has not voted yet. Nothing is done automatically before it does.`);
+}
+
+function renderAiVerdictCell(v, severity, timestamp, type) {
   // ai_verdict comes back from the API as a JSON string (models/__init__.py
   // stores it via json.dumps and to_dict() returns it raw) — was never
   // parsed here, so this cell has been showing a bogus badge on every
   // existing verdict, not just new consensus ones. Fixed 2026-08-18.
   if (typeof v === 'string') {
-    try { v = JSON.parse(v); } catch (e) { return '<span style="color:var(--text-muted);font-size:9px">—</span>'; }
+    try { v = JSON.parse(v); } catch (e) { v = null; }
   }
-  // Individual-analyzer verdicts ({analysis, model}) have no consensus yet —
-  // show a plain "analyzed" marker rather than a fabricated verdict badge.
-  const c = v.consensus;
-  if (!c) return '<span style="color:var(--text-muted);font-size:9px">analyzed</span>';
+  if (!v || typeof v !== 'object') v = null;
+  // Individual-analyzer verdicts ({analysis, model}) and "gave up" notes have no consensus: never show a verdict badge for them.
+  const c = v && v.consensus;
+  if (!c) return renderNoVerdictCell(v, severity, timestamp, type);
   const cls = c.consensus_verdict === 'malicious'  ? 'av-malicious'  :
               c.consensus_verdict === 'suspicious' ? 'av-suspicious' : 'av-benign';
   const icon = c.consensus_verdict === 'malicious' ? '🔴' :

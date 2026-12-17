@@ -32,6 +32,9 @@ Usage: deploy/install.sh [options]
   --wheelhouse DIR       install Python packages from DIR only (no internet): the folder deploy/make-usb-kit.sh builds
   --standalone           a hub that works with nothing else on the network: AI models on THIS machine (deploy/local-ai.sh),
                          and a panel of 2 local models counts as a full panel (SSAI_MIN_VOTERS=2). Cloud keys stay optional.
+  --no-models            hub only: do not download local AI models. A hub normally runs deploy/get-models.sh at the end
+                         (sized to this machine's memory, several GB) so the AI panel has local voices from the start;
+                         run it later by hand. Skipped anyway with --standalone, --wheelhouse, --no-systemd or --dry-run.
   --no-systemd           do everything except install services (units are rendered to deploy/rendered/ for review)
   --no-sudoers           do not install the scoped sudo rules (firewall blocking and restarts from the dashboard)
   --no-start             install but do not start the services
@@ -44,7 +47,7 @@ Usage: deploy/install.sh [options]
 EOF
 }
 
-ROLE=hub PORT=5000 BIND="" USER_NAME="" HUB_URL="" ENROLL_CODE="${SSAI_ENROLL_CODE:-}" ENROLL_CODE_FILE="" RE_ENROLL=0 NODE_ID="" WHEELHOUSE="" STANDALONE=0 AUTOUPDATE=0 RETENTION=1 SYSTEMD=1 SUDOERS=1 START=1 PACKAGES=1 LAUNCHER=1 MDNS=1 DRY=0
+ROLE=hub PORT=5000 BIND="" USER_NAME="" HUB_URL="" ENROLL_CODE="${SSAI_ENROLL_CODE:-}" ENROLL_CODE_FILE="" RE_ENROLL=0 NODE_ID="" WHEELHOUSE="" STANDALONE=0 AUTOUPDATE=0 RETENTION=1 SYSTEMD=1 SUDOERS=1 START=1 PACKAGES=1 LAUNCHER=1 MDNS=1 MODELS=1 DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --role) ROLE="${2:-}"; shift 2 ;;
@@ -66,6 +69,7 @@ while [ $# -gt 0 ]; do
     --no-packages) PACKAGES=0; shift ;;
     --no-launcher) LAUNCHER=0; shift ;;
     --no-mdns) MDNS=0; shift ;;
+    --no-models) MODELS=0; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -515,13 +519,39 @@ Categories=Network;Security;"
 }
 if [ "$ROLE" = hub ] && [ "$LAUNCHER" = 1 ] && [ "$DRY" = 0 ] && [ "$USER_NAME" != root ]; then install_launcher || warn "could not add the menu entry (not needed to run SwarmSentinel)"; fi
 
+# ── 7c. hub: local AI models (2026-12-14) ──
+# A fresh Linux hub used to start with no local model at all, so its AI panel was one free cloud voice and every verdict said
+# "degraded". It now downloads local models sized to this machine's memory, as the Windows installer already did. A failure
+# here never fails the install: the dashboard works without them, and the reason is printed with how to retry.
+models_skip_reason() {
+  [ "$ROLE" = hub ]        || { echo "not a hub"; return; }
+  [ "$MODELS" = 1 ]        || { echo "--no-models"; return; }
+  [ "$STANDALONE" = 0 ]    || { echo "--standalone uses the models from the USB kit (deploy/local-ai.sh)"; return; }
+  [ -z "$WHEELHOUSE" ]     || { echo "offline install (--wheelhouse)"; return; }
+  [ "$SYSTEMD" = 1 ]       || { echo "--no-systemd (Ollama needs a service)"; return; }
+  [ "$DRY" = 0 ]           || { echo "dry run"; return; }
+  echo ""
+}
+MODELS_SKIPPED="$(models_skip_reason)"
+if [ "$ROLE" = hub ] && [ -n "$MODELS_SKIPPED" ]; then
+  echo "   local AI models: not downloaded ($MODELS_SKIPPED); later: sudo $REPO/deploy/get-models.sh"
+elif [ "$ROLE" = hub ]; then
+  say "downloading local AI models sized to this machine (several GB; the longest step; skip with --no-models)"
+  if ! bash "$REPO/deploy/get-models.sh" --user "$USER_NAME"; then
+    warn "local AI models were not installed (the reason is above). The hub works; until a model is added the AI panel"
+    warn "has only cloud voices. Retry with: sudo $REPO/deploy/get-models.sh"
+  fi
+  STEP="finishing"
+fi
+
 echo
 say "done"
 if [ "$ROLE" = hub ]; then
   ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
   [ "$BIND" != 127.0.0.1 ] || ip=127.0.0.1               # listening on this machine only, so that is the address to open
   echo "   Dashboard:   http://${ip:-this-host}:$PORT/dashboard"
-  echo "   Setup/keys:  http://${ip:-this-host}:$PORT/setup   (add an AI provider key to enable AI verdicts)"
+  echo "   Setup/keys:  http://${ip:-this-host}:$PORT/setup   (a full AI verdict needs 3 answering models: add a free Groq key"
+  echo "                to the local models; with fewer, verdicts are labelled degraded and wait for a person)"
   if [ -n "$INITIAL_PASSWORD" ]; then
     echo "   Sign in:     http://${ip:-this-host}:$PORT/login"
     echo "   Admin password (shown once, not stored anywhere): $INITIAL_PASSWORD"
