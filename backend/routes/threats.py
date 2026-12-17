@@ -32,6 +32,12 @@ _STATEFUL_TYPES = {
     'unexpected-listener', 'dns-anomaly', 'malicious-domain', 'malware-url', 'intel-match',
 }
 
+def _only_panel_note(verdict) -> bool:
+    """True when a stored AI verdict holds nothing but the panel's status note (for example "gave up"): no consensus and no
+    analysis by any model."""
+    return isinstance(verdict, dict) and set(verdict) == {'panel_status'}
+
+
 def _as_text(v):
     """Coerce caller-supplied JSON values to str|None for String/Text columns.
 
@@ -378,7 +384,10 @@ def update_threat(id):
             threat.ai_verdict = _j.dumps(verdict_data, allow_nan=False) if isinstance(verdict_data, dict) else verdict_data
         except ValueError:
             return jsonify({'error': 'ai_verdict must not contain NaN or Infinity'}), 400
-        threat.ai_analyzed = True
+        # 2026-12-14: a note that the AI panel gave up on a finding is stored so the dashboard can say so, but it is not an
+        # analysis: it must not count in the "AI analyzed" total or hide the finding from anything looking for unanalyzed ones.
+        if not _only_panel_note(verdict_data):
+            threat.ai_analyzed = True
         if isinstance(verdict_data, dict):
             consensus = verdict_data.get('consensus')
     db.session.commit()

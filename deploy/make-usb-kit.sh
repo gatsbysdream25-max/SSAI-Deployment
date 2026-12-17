@@ -2,7 +2,7 @@
 # Build a folder you can copy to a USB stick and install SwarmSentinel from on a Linux machine with NO internet.
 #
 #   deploy/make-usb-kit.sh /media/usb                                   # code + Python packages (about 100 MB)
-#   deploy/make-usb-kit.sh /media/usb --models hermes3,mistral          # also two local AI models (about 9 GB more)
+#   deploy/make-usb-kit.sh /media/usb --models gemma4:12b,hermes3       # also two local AI models (about 12 GB more)
 #   deploy/make-usb-kit.sh /media/usb --models hermes3 --ollama ~/ollama
 #
 # --models   comma list of models already pulled on THIS machine (name or name:tag)

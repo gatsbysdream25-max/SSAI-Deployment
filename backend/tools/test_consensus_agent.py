@@ -104,10 +104,13 @@ class Scan(unittest.TestCase):
         self.assertEqual(a.swarm.seen, [])
         self.assertEqual(puts, [])
 
-    def test_at_most_three_per_cycle(self):
+    def test_a_fast_panel_judges_everything_waiting(self):
+        """(2026-12-14) A flat 3 per cycle held every network to 36 findings an hour. A panel that answers quickly keeps
+        going while the cycle has time left."""
         later = R.SwarmConsensusAgent.DEPLOY_CUTOFF + timedelta(minutes=1)
         a, puts = self.run_scan([threat(i, 'high', later) for i in range(10, 16)])
-        self.assertEqual(len(a.swarm.seen), 3)
+        self.assertEqual(len(a.swarm.seen), 6)
+        self.assertEqual(len(puts), 6)
 
 
     def test_old_backlog_rows_do_not_raise_the_stale_alarm(self):

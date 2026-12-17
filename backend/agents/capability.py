@@ -153,11 +153,12 @@ def _check_panel(f, ram, min_voters, can, cannot) -> int:
 
 
 def _model_advice(ram_gb: float) -> List[str]:
-    """Which local models this much memory can run (one in memory at a time; the second loads when needed)."""
+    """Which local models this much memory can run (one in memory at a time; the second loads when needed). Kept in step with
+    deploy/get-models.sh. Mistral is no longer suggested (2026-12-14): it hedged on nearly everything when measured."""
     if ram_gb >= 15:
-        return ["hermes3 and mistral (about 9 GB of disk) and room for a third local model"]
+        return ["gemma4:12b and hermes3, taking turns (about 12 GB of disk); add a free cloud key for the third voice"]
     if ram_gb >= RAM_LOCAL_PANEL_GB:
-        return ["hermes3 and mistral, taking turns (about 9 GB of disk)"]
+        return ["hermes3 (about 5 GB of disk); gemma4:12b needs about 15 GB of memory. Use free cloud keys for the other voices"]
     if ram_gb >= ONE_SMALL_MODEL_GB:
         return ["one small model only (3-4 billion parameters); use free cloud keys for the other voices"]
     return ["no local models: use free cloud keys for the panel, or run the panel on a bigger hub"]

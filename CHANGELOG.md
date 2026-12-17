@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased (2026-12-14): the AI panel keeps up, says when it is waiting or gave up, and a Linux hub starts with local models
+
+Review, 2026-12-14: the panel was held to 3 findings every 5 minutes however fast it answered, a reused verdict still took one
+of the 3 places, the dashboard showed the same dash for "waiting", "gave up" and "never sent", and a fresh Linux hub had no
+local model, so every verdict said degraded.
+
+### AI panel
+- **More findings per cycle when the panel is fast.** It is still asked about at least 3 new findings every 5 minutes, then
+  keeps going while less than 60% of the cycle is used, up to 30 (`SSAI_PANEL_BATCH`, `SSAI_PANEL_BATCH_MAX`). A CPU-only
+  panel stops at 3, as before. A finding that reuses a recent verdict no longer counts at all.
+- **"AI panel gave up" is written on the finding** after 3 tries with no usable answer, beside any earlier analysis. It is
+  not a verdict: the hub does not count it as AI-analysed, nothing acts on it, the finding stays in the panel's queue, and a
+  later verdict removes the note.
+
+### Dashboard
+- The AI column now says **waiting for AI panel**, **⚠ AI panel gave up**, **⚠ not judged** (no verdict after a day) or
+  **not sent to AI** (low and info findings, which never go to the panel), each with a plain-words explanation on hover.
+
+### Installing
+- **A Linux hub downloads local AI models at the end of the install**, sized to its memory, as the Windows installer already
+  did. `--no-models` skips it; it is skipped anyway with `--standalone`, `--wheelhouse`, `--no-systemd` and `--dry-run`. A
+  failed download warns and never fails the install.
+- **`deploy/get-models.sh` no longer picks Mistral**, which hedged on nearly everything when measured (strict recall 20%).
+  15 GB of memory or more: `gemma4:12b` (best local model measured, F1 96.4, 2026-10-15) and `hermes3`; 8 to 15 GB: `hermes3`.
+  The Protection level advice, the install guide and the USB kit example say the same.
+- The install summary says a full verdict needs 3 answering models, and how to get there.
+
+### Documentation
+- README rewritten to match the code: what the panel promises exactly (AI consensus before any action, and every verdict
+  says how many models agreed), the hub and node design, the 15 catalogued agents, current install routes and settings.
+  Removed the retired Azure/Cosmos design, the llama3-only description and files that no longer exist.
+
 ## 2026-12-09 (v0.1.13): a machine finds its own hub again after the hub's address changes
 
 Lab test, 2026-12-09: the lab's DHCP gave the hub VM a new address, and its node kept calling the old one with no way back
