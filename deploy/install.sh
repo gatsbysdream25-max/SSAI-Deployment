@@ -534,6 +534,14 @@ if [ "$ROLE" = hub ]; then
   echo "                   sudo deploy/install.sh --role node --hub-url http://${ip:-HUB}:$PORT --enroll-code CODE"
   command -v ufw >/dev/null && echo "   Firewall:    if ufw is active, allow your LAN to reach the dashboard: sudo ufw allow from <your-lan>/24 to any port $PORT"
   command -v ufw >/dev/null && echo "                (IPv6 LAN too: sudo ufw allow from fe80::/10 to any port $PORT, and your fd00::/8 range if you use one)"
+  # 2026-12-20: a node at another site reached its hub over Tailscale only once port 5000 was open to Tailscale too.
+  ts_ip="$(ip -o -4 addr show dev tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1 || true)"
+  if [ -n "$ts_ip" ] && [ "$BIND" != 127.0.0.1 ]; then
+    echo "   Other sites: a machine with Tailscale on it uses this hub's Tailscale address (it stays the same):"
+    echo "                   sudo deploy/install.sh --role node --hub-url http://$ts_ip:$PORT --enroll-code CODE"
+    echo "                (deploy/new-node.sh prints both commands; never forward port $PORT on your router instead: plain HTTP)"
+    command -v ufw >/dev/null && echo "                if ufw is active: sudo ufw allow in on tailscale0 to any port $PORT proto tcp"
+  fi
 else
   echo "   This machine reports to $HUB_URL as '${NODE_ID:-$(hostname)}'. Look for it on the hub's dashboard."
   echo "   Hub address changed? This machine looks for its hub by itself (by name and by the hub's beacon). By hand:"
