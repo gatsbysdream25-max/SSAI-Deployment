@@ -15,7 +15,9 @@
     3. A hub: lets the other PCs on your network reach it, so they can report to it as machines (nodes). WSL2 hides
        its Ubuntu from the network, so this sets up the way in: "mirrored" networking on Windows 11 22H2 or newer (Ubuntu
        uses this PC's own address), or a port forward on older Windows, plus firewall rules that allow port 5000 from your
-       local network only. -LocalOnly skips this (the dashboard then opens on this PC only).
+       local network only. -LocalOnly skips this (the dashboard then opens on this PC only). If Tailscale is on this PC
+       (or with -AllowTailscale), port 5000 is also allowed from Tailscale addresses (100.64.0.0/10), for machines at
+       other locations.
     4. Turns on systemd inside Ubuntu, so the services start like on a normal Ubuntu machine.
     5. Unpacks your SwarmSentinel package inside Ubuntu and runs deploy/install.sh there.
     6. Adds a Windows scheduled task that starts WSL2 and keeps it running, because Windows stops an idle WSL2 and the
@@ -31,6 +33,11 @@
 
 .PARAMETER LocalOnly
   A hub that only this PC uses: no network setup and no firewall rules, and the dashboard listens on this PC only.
+
+.PARAMETER AllowTailscale
+  Also let machines at other locations reach the hub over Tailscale: port 5000 from 100.64.0.0/10 (Tailscale's addresses).
+  Done without asking when this PC has a Tailscale adapter; use this when Tailscale goes on later. Never forward port
+  5000 on your router instead: the hub speaks plain HTTP (deploy/tls/README.md).
 
 .PARAMETER StartBeforeSignIn
   Start the hub when the PC boots, before anyone signs in. Windows needs your password for that (asked once, stored by
@@ -60,6 +67,7 @@ param(
     [switch]$CheckOnly,
     [switch]$SkipModels,
     [switch]$LocalOnly,
+    [switch]$AllowTailscale,    # also allow port 5000 from Tailscale (100.64.0.0/10); automatic when Tailscale is on this PC
     [switch]$StartBeforeSignIn,
     [switch]$AllowRestart       # needed only when WSL2 is missing: installing it turns on Windows features and needs a restart
 )
@@ -104,6 +112,10 @@ function Test-ThisPc {
         $lan = Get-LanAddress
         if ($lan) { Say "  machines will report to http://$($lan):5000 (give this PC a reserved address in your router so it never changes)" }
         else { Note-Problem "no network connection with a gateway found: other PCs could not reach this hub" }
+        $ts = Get-Tailscale
+        if ($ts -and $ts.Address) { Note-Ok "Tailscale is on this PC: machines at other locations will report to http://$($ts.Address):5000" }
+        elseif ($ts) { Say "  Tailscale is on this PC but not connected: port 5000 will be allowed from Tailscale; connect it to get its address" }
+        elseif ($AllowTailscale) { Say "  -AllowTailscale: port 5000 will be allowed from Tailscale addresses once Tailscale is on this PC" }
     }
 
     if (Test-Administrator) { Note-Ok "running as administrator" }
@@ -149,6 +161,24 @@ function Get-LanAddress {
     $config = Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq "Up" } | Select-Object -First 1
     if ($config) { return ($config.IPv4Address | Select-Object -First 1).IPAddress }
     return $null
+}
+
+$TailscaleRange = "100.64.0.0/10"     # every Tailscale address is in it (carrier-grade NAT space)
+function Test-TailscaleAddress([string]$address) {
+    $p = $address -split '\.'
+    return ($p.Count -eq 4 -and [int]$p[0] -eq 100 -and [int]$p[1] -ge 64 -and [int]$p[1] -le 127)
+}
+
+function Get-Tailscale {
+    # 2026-12-20: a node at another site reached the hub over Tailscale (tailscale ping worked) but its requests to port
+    # 5000 timed out: the rule allowed LocalSubnet only, and Tailscale peers are not on the local subnet. Tailscale's
+    # Windows adapter is "Tailscale Tunnel"; $null when it is not on this PC, else its name and IPv4 address (none when
+    # Tailscale is installed but logged out).
+    $adapter = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'Tailscale' } | Select-Object -First 1
+    if (-not $adapter) { return $null }
+    $ip = Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { Test-TailscaleAddress $_.IPAddress } | Select-Object -First 1
+    return [pscustomobject]@{ Alias = $adapter.Name; Address = $(if ($ip) { $ip.IPAddress } else { $null }) }
 }
 
 function Get-WslDistros {
@@ -253,23 +283,68 @@ function Set-MirroredNetworking {
     return $true
 }
 
+function Wait-HubPortFree {
+    # 2026-12-20: right after `wsl --shutdown` Windows still held the old localhost connections to port 5000 (TIME_WAIT),
+    # and in mirrored mode Ubuntu shares Windows' ports, so the hub failed with "Address already in use" for about a
+    # minute. Wait for them to go (connections FROM this PC to a hub elsewhere use port 5000 remotely, not locally).
+    for ($i = 0; $i -lt 60; $i++) {
+        if (-not (Get-NetTCPConnection -LocalPort $HubPort -ErrorAction SilentlyContinue)) { return }
+        Start-Sleep -Seconds 2
+    }
+    $owner = Get-NetTCPConnection -LocalPort $HubPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($owner) {
+        $name = (Get-Process -Id $owner.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+        Note-Problem "another program on Windows ($name) listens on port $HubPort; with mirrored networking the hub cannot use it until that program stops"
+    }
+}
+
+function Open-HubToTailscale($ts, [string]$mode) {
+    # Tailscale peers are not on the local subnet, so the local-network rules drop them silently (the node just times out).
+    # Tested 2026-12-20 on a mirrored WSL hub, from a node at another site: with these two rules it connected.
+    if ($mode -eq "mirrored" -and (Get-Command New-NetFirewallHyperVRule -ErrorAction SilentlyContinue)) {
+        # The Hyper-V firewall cannot tie a rule to one adapter; the Windows rule below does. The name ends in -WSL: see
+        # Open-HubToNetwork (Hyper-V and Windows rules cannot share a name).
+        Remove-NetFirewallHyperVRule -Name "SwarmSentinel-Hub-Tailscale-WSL" -ErrorAction SilentlyContinue
+        New-NetFirewallHyperVRule -Name "SwarmSentinel-Hub-Tailscale-WSL" -DisplayName "SwarmSentinel hub (TCP $HubPort, Tailscale, into WSL)" -Direction Inbound `
+            -VMCreatorId $WslCreatorId -Protocol TCP -LocalPorts $HubPort -RemoteAddresses $TailscaleRange -Action Allow -ErrorAction Stop | Out-Null
+        Note-Ok "Hyper-V firewall: port $HubPort allowed into WSL from Tailscale ($TailscaleRange)"
+    }
+    # With the adapter present the Windows rule is tied to it: only traffic that came through Tailscale matches, whatever
+    # Windows calls that network, and an ISP's carrier-grade NAT (the same 100.64.0.0/10 range) on the Wi-Fi does not.
+    $rule = @{ Name = "SwarmSentinel-Hub-Tailscale"; DisplayName = "SwarmSentinel hub (TCP $HubPort, Tailscale)"; Direction = "Inbound"
+               Protocol = "TCP"; LocalPort = $HubPort; RemoteAddress = $TailscaleRange; Action = "Allow" }
+    if ($ts) { $rule.InterfaceAlias = $ts.Alias; $rule.Profile = "Any" } else { $rule.Profile = "Domain,Private" }
+    Remove-NetFirewallRule -Name "SwarmSentinel-Hub-Tailscale" -ErrorAction SilentlyContinue
+    New-NetFirewallRule @rule | Out-Null
+    Note-Ok "Windows firewall: port $HubPort allowed from Tailscale ($TailscaleRange$(if ($ts) { ", on the '$($ts.Alias)' adapter only" }))"
+}
+
 function Open-HubToNetwork {
-    Say "3. Letting the other PCs on your network reach the hub (port $HubPort, local network only)"
+    $ts = Get-Tailscale
+    $useTailscale = [bool]($AllowTailscale -or $ts)
+    Say "3. Letting the other PCs on your network reach the hub (port $HubPort, local network only$(if ($useTailscale) { ', plus Tailscale' }))"
     $mode = Get-HubNetworkMode
     if ($mode -eq "mirrored") {
         if (Set-MirroredNetworking) {
             Say "   restarting WSL so the new networking takes effect (every WSL distro on this PC restarts)"
             & wsl.exe --shutdown
             Start-Sleep -Seconds 5
+            Wait-HubPortFree
         }
-        # Mirrored mode puts Ubuntu on this PC's address, behind the Hyper-V firewall: allow the one port in.
+        # Mirrored mode puts Ubuntu on this PC's address, behind the Hyper-V firewall (which blocks everything coming in by
+        # default): allow the one port in, from the same addresses and networks as the Windows rule below.
+        # Hyper-V rules and Windows rules share one set of names (found 2026-12-20): a Windows rule overwrites a Hyper-V
+        # rule of the same name, and a Hyper-V rule cannot be created while a Windows rule of that name exists ("Cannot
+        # create a file when that file already exists"). Before 2026-12-20 both were called SwarmSentinel-Hub, so the
+        # Hyper-V one was replaced at once and WSL relied on the Windows rule merged into the Hyper-V firewall
+        # (AllowHostPolicyMerge, on by default). The Hyper-V rules now end in -WSL, so they last even where an
+        # organization turns that merge off.
         if (Get-Command New-NetFirewallHyperVRule -ErrorAction SilentlyContinue) {
-            if (-not (Get-NetFirewallHyperVRule -Name "SwarmSentinel-Hub" -ErrorAction SilentlyContinue)) {
-                # The form Microsoft documents (learn.microsoft.com, Hyper-V firewall): one TCP port into WSL.
-                New-NetFirewallHyperVRule -Name "SwarmSentinel-Hub" -DisplayName "SwarmSentinel hub (TCP $HubPort)" -Direction Inbound `
-                    -VMCreatorId $WslCreatorId -Protocol TCP -LocalPorts $HubPort | Out-Null
-            }
-            Note-Ok "Hyper-V firewall: port $HubPort allowed into WSL"
+            # The form Microsoft documents (learn.microsoft.com, Hyper-V firewall): one TCP port into WSL.
+            Remove-NetFirewallHyperVRule -Name "SwarmSentinel-Hub-WSL" -ErrorAction SilentlyContinue
+            New-NetFirewallHyperVRule -Name "SwarmSentinel-Hub-WSL" -DisplayName "SwarmSentinel hub (TCP $HubPort, local network, into WSL)" -Direction Inbound `
+                -VMCreatorId $WslCreatorId -Protocol TCP -LocalPorts $HubPort -RemoteAddresses LocalSubnet -Profiles Domain,Private -Action Allow -ErrorAction Stop | Out-Null
+            Note-Ok "Hyper-V firewall: port $HubPort allowed into WSL from the local network (private and domain networks only)"
         } else {
             Note-Problem "this Windows has no Hyper-V firewall commands; if other PCs cannot connect, see deploy/README.md (Windows hub)"
         }
@@ -279,9 +354,11 @@ function Open-HubToNetwork {
     New-NetFirewallRule -Name "SwarmSentinel-Hub" -DisplayName "SwarmSentinel hub (TCP $HubPort, local network)" -Direction Inbound `
         -Protocol TCP -LocalPort $HubPort -RemoteAddress LocalSubnet -Profile Domain,Private -Action Allow | Out-Null
     Note-Ok "Windows firewall: port $HubPort allowed from the local network (private and domain networks only)"
-    $category = (Get-NetConnectionProfile -ErrorAction SilentlyContinue | Select-Object -First 1).NetworkCategory
-    if ("$category" -eq "Public") {
-        Note-Problem "Windows calls this network Public, so the rule does not apply here. If this is your office or home network, set it to Private: Settings > Network & internet > (your connection) > Private network"
+    if ($useTailscale) { Open-HubToTailscale $ts $mode }
+    # Judge the network the LAN uses, not Tailscale's adapter (which Windows may list first).
+    $lanProfiles = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { -not $ts -or $_.InterfaceAlias -ne $ts.Alias })
+    if ($lanProfiles | Where-Object { "$($_.NetworkCategory)" -eq "Public" }) {
+        Note-Problem "Windows calls this network Public, so the local-network rule does not apply here. If this is your office or home network, set it to Private: Settings > Network & internet > (your connection) > Private network"
     }
     if ($mode -eq "portproxy") {
         # The older NAT networking gives Ubuntu a new address at each start, so start-hub.ps1 re-points the forward every time.
@@ -375,6 +452,13 @@ if ($Role -eq "hub" -and -not $LocalOnly) {
     if ($lan) {
         Say "Other PCs report to this hub at:  http://$($lan):5000"
         Say "Give this PC a reserved address in your router (a DHCP reservation) so that address never changes."
+    }
+    $ts = Get-Tailscale
+    if ($ts -and $ts.Address) {
+        Say "Machines at other locations (with Tailscale on them) report to:  http://$($ts.Address):5000"
+        Say "  That address stays the same. Never forward port 5000 on your router instead: the hub speaks plain HTTP."
+    } elseif ($ts -or $AllowTailscale) {
+        Say "Port 5000 is open to Tailscale. Connect Tailscale on this PC, then use its address (tailscale ip -4) for machines at other locations."
     }
     Say "Add each Windows PC with the Windows agent: on the dashboard, Settings > Machines shows the command, with a fresh code."
     Say "Add this PC too: the hub's own sensors watch the Ubuntu inside WSL2, not Windows."
