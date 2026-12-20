@@ -175,8 +175,12 @@ def create_enrollment_code():
                                   expires_at=now + timedelta(minutes=ttl), created_by=_who()))
     db.session.commit()
     remediation.audit(_audit_path(), action="enrollment-code", ok=True, node=nid, ttl_minutes=ttl, by=_who())
+    import hub_addresses
+    # hub_addresses: what other machines can use when the page was opened on the hub itself (127.0.0.1 means "this
+    # machine" everywhere, so a command built from it sends the new machine to itself).
     return jsonify({"code": code, "node_id": nid, "ttl_minutes": ttl,
-                    "expires_at": (now + timedelta(minutes=ttl)).isoformat() + "Z", "hub_url": request.host_url.rstrip("/")})
+                    "expires_at": (now + timedelta(minutes=ttl)).isoformat() + "Z", "hub_url": request.host_url.rstrip("/"),
+                    "hub_addresses": hub_addresses.reachable()})
 
 
 @nodes_bp.route("/api/nodes/<node_id>/revoke", methods=["POST"])

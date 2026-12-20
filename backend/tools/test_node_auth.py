@@ -192,6 +192,14 @@ class Flow(unittest.TestCase):
             r = self.admin('post', '/api/nodes/enrollment-codes', json={'ttl_minutes': asked})
             self.assertEqual(r.get_json()['ttl_minutes'], want, asked)
 
+    def test_a_code_comes_with_the_addresses_other_machines_can_use(self):
+        # 2026-12-20: Settings opened on the hub itself handed out --hub-url http://127.0.0.1:5000 (hub_addresses.py).
+        info = self.admin('post', '/api/nodes/enrollment-codes', json={}).get_json()['hub_addresses']
+        self.assertEqual(set(info), {'addresses', 'local_only', 'wsl_nat'})
+        for a in info['addresses']:
+            self.assertFalse(a['address'].startswith('127.'), a)
+            self.assertTrue(a['url'].startswith('http://'), a)
+
     def test_a_code_for_a_named_machine_fixes_its_name_and_can_replace_its_credential(self):
         first = self.enroll(self.code(node_id='box1'), nodeId='something-else').get_json()
         self.assertEqual(first['nodeId'], 'box1')

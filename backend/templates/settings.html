@@ -290,38 +290,84 @@ async function nodeCall(method, url, body) {
   return data;
 }
 
+// 2026-12-20: opened on the hub itself, location.origin is http://127.0.0.1:5000, and on any other machine 127.0.0.1 is
+// that machine: a node at another site was handed --hub-url http://127.0.0.1:5000. The hub now lists the addresses others
+// can use (hub_addresses.py) and the commands use the one picked here.
+const isLoopbackHost = h => h === 'localhost' || /^127\./.test(h) || h === '[::1]' || h === '::1';
+let enrolCode = null;                  // the last code the hub made, so a different address can be picked without a new code
+
 async function addMachine() {
   const name = document.getElementById('node-name').value.trim();
   try {
-    const d = await nodeCall('POST', '/api/nodes/enrollment-codes', name ? { node_id: name } : {});
-    const cmd = `curl -fsSL https://github.com/gatsbysdream25-max/SSAI-Deployment/releases/latest/download/get-ssai.sh | sudo bash -s -- --role node --hub-url ${location.origin} --enroll-code ${d.code}`;
-    const winCmd = `Invoke-WebRequest https://github.com/gatsbysdream25-max/SSAI-Deployment/releases/latest/download/install-windows-agent.ps1 -OutFile $env:TEMP\\install-agent.ps1; & $env:TEMP\\install-agent.ps1 -HubUrl ${location.origin} -EnrollCode ${d.code}`;
-    const plain = location.protocol === 'http:';
-    const box = 'white-space:pre-wrap;word-break:break-all;background:#0000002e;padding:8px;border-radius:6px;margin:0';
-    const copyBtn = id => `<button class="save-btn" style="margin-left:8px" data-on-click="copyText" data-args="${escH(JSON.stringify([id]))}">Copy</button>`;
-    // 2026-11-18: the browser extension needs only the address and the code; people were pasting the Linux install command.
-    document.getElementById('node-code').innerHTML = `
-      <div class="hint" style="margin:12px 0 8px">Single use, expires in ${escH(d.ttl_minutes)} minutes${d.node_id ? `, bound to the name <b>${escH(d.node_id)}</b>` : ''}. Use it in ONE of these:</div>
-      <div class="enrol-block">
-        <div class="agent-name" style="margin-bottom:6px">Browser extension (Chrome, Brave, Edge, Firefox)</div>
-        <div class="hint" style="margin-bottom:6px">Click the SwarmSentinel Shield icon in the toolbar and paste these two. Do not run anything.</div>
-        <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Hub address</span><code id="enrol-hub" style="${box}">${escH(location.origin)}</code>${copyBtn('enrol-hub')}</div>
-        <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Enrolment code</span><code id="enrol-code" style="${box}">${escH(d.code)}</code>${copyBtn('enrol-code')}</div>
-        ${plain ? '<div class="hint" style="margin-top:6px">This hub uses <b>http://</b>, so also tick <b>"My hub is on my own network and not using HTTPS"</b>, then Connect and Allow.</div>' : ''}
-      </div>
-      <div class="enrol-block">
-        <div class="agent-name" style="margin-bottom:6px">Linux computer (Ubuntu or Debian)</div>
-        <div class="hint" style="margin-bottom:6px">Run this one line in a terminal on that computer:</div>
-        <pre id="enrol-linux" style="${box}">${escH(cmd)}</pre>${copyBtn('enrol-linux')}
-      </div>
-      <div class="enrol-block">
-        <div class="agent-name" style="margin-bottom:6px">Windows PC</div>
-        <div class="hint" style="margin-bottom:6px">In PowerShell opened as administrator (add <b>-AutoStart Off</b> if it should not start at every boot):</div>
-        <pre id="enrol-windows" style="${box}">${escH(winCmd)}</pre>${copyBtn('enrol-windows')}
-      </div>`;
+    enrolCode = await nodeCall('POST', '/api/nodes/enrollment-codes', name ? { node_id: name } : {});
+    let hub = location.origin;
+    if (isLoopbackHost(location.hostname)) {
+      const found = (enrolCode.hub_addresses && enrolCode.hub_addresses.addresses) || [];
+      hub = found.length ? found[0].url : 'http://HUB-ADDRESS:5000';
+    }
+    renderEnrol(hub);
   } catch (e) {
     showToast('Could not create a code: ' + e.message, false);
   }
+}
+
+function pickHubAddress(el) {
+  if (enrolCode) renderEnrol(el.value);
+}
+
+function hubAddressWarning(hub) {
+  if (!isLoopbackHost(location.hostname)) return '';
+  const info = enrolCode.hub_addresses || {};
+  const found = info.addresses || [];
+  const label = a => a.kind === 'tailscale' ? `${a.address}  (Tailscale: for machines at other locations)` : `${a.address}  (local network, ${a.interface})`;
+  let body;
+  if (found.length) {
+    const opts = found.map(a => `<option value="${escH(a.url)}"${a.url === hub ? ' selected' : ''}>${escH(label(a))}</option>`).join('')
+      + `<option value="${escH(location.origin)}"${location.origin === hub ? ' selected' : ''}>${escH(location.hostname)}  (only for a browser extension on this same computer)</option>`;
+    body = `<div class="hint" style="margin-bottom:6px">The commands below use the address you pick here:</div>
+      <select id="enrol-pick" data-on-change="pickHubAddress" data-pass="this">${opts}</select>`;
+  } else if (info.local_only) {
+    body = `<div class="hint">This hub listens on this computer only (SSAI_BIND=127.0.0.1), so no other machine can reach it. Run its installer again with <b>--bind 0.0.0.0</b> (on Windows: <b>install-windows.ps1</b> without -LocalOnly). Until then, <b>HUB-ADDRESS</b> below has no working value.</div>`;
+  } else if (info.wsl_nat) {
+    body = `<div class="hint">This hub runs inside WSL, which hides this PC's real address from it. In the commands below, replace <b>HUB-ADDRESS</b> with this Windows PC's address (in PowerShell: <b>ipconfig</b>), or its Tailscale address for machines at other locations. Other PCs reach the hub only once <b>install-windows.ps1</b> has opened the way in.</div>`;
+  } else {
+    body = `<div class="hint">The hub found no address other machines can use. In the commands below, replace <b>HUB-ADDRESS</b> with this computer's address (on Linux: <b>hostname -I</b>).</div>`;
+  }
+  return `<div class="enrol-block" style="border-left:3px solid var(--yellow,#f5c542);padding-left:10px">
+      <div class="agent-name" style="margin-bottom:6px">This page is open on the hub itself (${escH(location.host)})</div>
+      <div class="hint" style="margin-bottom:6px">Other machines cannot use that address: to them, ${escH(location.hostname)} means themselves.</div>
+      ${body}
+    </div>`;
+}
+
+function renderEnrol(hub) {
+  const d = enrolCode;
+  const cmd = `curl -fsSL https://github.com/gatsbysdream25-max/SSAI-Deployment/releases/latest/download/get-ssai.sh | sudo bash -s -- --role node --hub-url ${hub} --enroll-code ${d.code}`;
+  const winCmd = `Invoke-WebRequest https://github.com/gatsbysdream25-max/SSAI-Deployment/releases/latest/download/install-windows-agent.ps1 -OutFile $env:TEMP\\install-agent.ps1; & $env:TEMP\\install-agent.ps1 -HubUrl ${hub} -EnrollCode ${d.code}`;
+  const plain = location.protocol === 'http:';
+  const box = 'white-space:pre-wrap;word-break:break-all;background:#0000002e;padding:8px;border-radius:6px;margin:0';
+  const copyBtn = id => `<button class="save-btn" style="margin-left:8px" data-on-click="copyText" data-args="${escH(JSON.stringify([id]))}">Copy</button>`;
+  // 2026-11-18: the browser extension needs only the address and the code; people were pasting the Linux install command.
+  document.getElementById('node-code').innerHTML = `
+    <div class="hint" style="margin:12px 0 8px">Single use, expires in ${escH(d.ttl_minutes)} minutes${d.node_id ? `, bound to the name <b>${escH(d.node_id)}</b>` : ''}. Use it in ONE of these:</div>
+    ${hubAddressWarning(hub)}
+    <div class="enrol-block">
+      <div class="agent-name" style="margin-bottom:6px">Browser extension (Chrome, Brave, Edge, Firefox)</div>
+      <div class="hint" style="margin-bottom:6px">Click the SwarmSentinel Shield icon in the toolbar and paste these two. Do not run anything.</div>
+      <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Hub address</span><code id="enrol-hub" style="${box}">${escH(hub)}</code>${copyBtn('enrol-hub')}</div>
+      <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Enrolment code</span><code id="enrol-code" style="${box}">${escH(d.code)}</code>${copyBtn('enrol-code')}</div>
+      ${plain ? '<div class="hint" style="margin-top:6px">This hub uses <b>http://</b>, so also tick <b>"My hub is on my own network and not using HTTPS"</b>, then Connect and Allow.</div>' : ''}
+    </div>
+    <div class="enrol-block">
+      <div class="agent-name" style="margin-bottom:6px">Linux computer (Ubuntu or Debian)</div>
+      <div class="hint" style="margin-bottom:6px">Run this one line in a terminal on that computer:</div>
+      <pre id="enrol-linux" style="${box}">${escH(cmd)}</pre>${copyBtn('enrol-linux')}
+    </div>
+    <div class="enrol-block">
+      <div class="agent-name" style="margin-bottom:6px">Windows PC</div>
+      <div class="hint" style="margin-bottom:6px">In PowerShell opened as administrator (add <b>-AutoStart Off</b> if it should not start at every boot):</div>
+      <pre id="enrol-windows" style="${box}">${escH(winCmd)}</pre>${copyBtn('enrol-windows')}
+    </div>`;
 }
 
 async function copyText(id) {
@@ -846,7 +892,7 @@ loadAuto();
 loadAutoLog();
 loadPreflight();
 loadAlerts();
-SSAI.register({ ackAlert, addMachine, copyText, autoKeep, autoTerminate, autoUndo, changePassword, clearMicrosoft, clearUpdateToken, deleteNode, engageBreakGlass,
+SSAI.register({ ackAlert, addMachine, pickHubAddress, copyText, autoKeep, autoTerminate, autoUndo, changePassword, clearMicrosoft, clearUpdateToken, deleteNode, engageBreakGlass,
                 loadAutoLog, recheckModel, releaseBreakGlass,
                 revokeNode, saveMicrosoft, saveModelKey, saveRouting, saveUpdateToken, sendTestAlert, setAutoDry, setAutoHours,
                 setAutoMaster, setAutoStandard, signOut, toggleAgent, toggleAutoAction, toggleConsensusPause, toggleModel });
