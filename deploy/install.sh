@@ -173,8 +173,28 @@ virtualbox_hint() {
       "   restart both, and use the hub's NEW address (on the hub: hostname -I)." >&2 ;;
   esac
 }
+# Why curl could not reach the hub, from its exit code (2026-12-20: a node at another site timed out reaching a hub over
+# Tailscale, and "cannot reach the hub" looked the same as a hub that was simply not running).
+hub_unreachable_reason() {   # hub_unreachable_reason CURL_EXIT ERROR_FILE HOST PORT
+  case "$1" in
+    7) if grep -qi 'no route' "$2" 2>/dev/null; then
+         echo "no route to $3: that machine is off, or on a network this machine cannot get to"
+       else
+         echo "the connection was refused: $3 is there, but nothing takes connections on port $4. The hub is not running, or it listens only on itself (127.0.0.1)"
+       fi ;;
+    28) echo "no answer within 8 seconds: a firewall is dropping the connection (usually the hub's own), or that machine is off or not at that address" ;;
+    6) echo "the name $3 could not be found: use the hub's address instead (on the hub, run: hostname -I)" ;;
+    *) echo "" ;;
+  esac
+}
+is_tailscale_host() {        # a Tailscale address (100.64.0.0/10) or a MagicDNS name (*.ts.net)
+  case "$1" in *.ts.net) return 0 ;; esac
+  "$PY" -c 'import ipaddress, sys
+try: sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network("100.64.0.0/10") else 1)
+except ValueError: sys.exit(1)' "$1" 2>/dev/null
+}
 check_hub_reachable() {      # check_hub_reachable [warn]: with "warn", a hub that does not answer is only a warning
-  local mode="${1:-fatal}" host port code err
+  local mode="${1:-fatal}" host port code err rc reason
   host="$("$PY" -c 'import sys, urllib.parse as u; print(u.urlsplit(sys.argv[1]).hostname or "")' "$HUB_URL" 2>/dev/null || true)"
   port="$("$PY" -c 'import sys, urllib.parse as u; p = u.urlsplit(sys.argv[1]); print(p.port or (443 if p.scheme == "https" else 80))' "$HUB_URL" 2>/dev/null || echo 5000)"
   [ -n "$host" ] || die "--hub-url $HUB_URL has no address in it (example: --hub-url http://192.168.1.10:5000)"
@@ -188,24 +208,35 @@ check_hub_reachable() {      # check_hub_reachable [warn]: with "warn", a hub th
   command -v curl >/dev/null || die "curl is required to reach the hub (Debian/Ubuntu: sudo apt install -y curl)"
   say "checking that the hub at $HUB_URL answers"
   err="$(mktemp)"
-  code="$(curl -sS -m 8 -o /dev/null -w '%{http_code}' "$HUB_URL/health" 2>"$err" || true)"
+  code="$(curl -sS -m 8 -o /dev/null -w '%{http_code}' "$HUB_URL/health" 2>"$err")" && rc=0 || rc=$?
   if [ "$code" = 200 ]; then rm -f "$err"; echo "   the hub answers"; return 0; fi
+  reason="$(hub_unreachable_reason "$rc" "$err" "$host" "$port")"
   if { [ -z "$code" ] || [ "$code" = 000 ]; } && [ "$mode" = warn ]; then
     # Already enrolled (a repair, or a new --hub-url): the credential is kept, so carry on; findings wait on this machine.
-    warn "the hub at $HUB_URL does not answer right now ($(head -c 160 "$err" | tr -d '\n')); installing anyway. Check later with: ssai-status"
+    warn "the hub at $HUB_URL does not answer right now (${reason:-$(head -c 160 "$err" | tr -d '\n')}); installing anyway. Check later with: ssai-status"
     rm -f "$err"
     return 0
   fi
   if [ -z "$code" ] || [ "$code" = 000 ]; then
     printf '\033[31merror:\033[0m cannot reach the hub at %s (%s)\n' "$HUB_URL" "$(head -c 200 "$err" | tr -d '\n')" >&2
     rm -f "$err"
+    [ -z "$reason" ] || printf '   Why: %s\n' "$reason" >&2
     printf '%s\n' "   Your enrollment code was NOT used. It still works until it expires." \
       "   Check, in this order:" \
       "   1. The hub is running. On the hub, run: ssai-status   (or: systemctl status swarmsentinel)" \
       "   2. The address is right. On the hub, run: hostname -I" \
       "   3. The hub accepts other machines. A hub installed with --standalone or inside WSL only listens to itself:" \
       "      re-run the hub's install with --bind 0.0.0.0" \
-      "   4. The hub's firewall lets this machine in. On the hub: sudo ufw allow from <your network>/24 to any port $port" >&2
+      "   4. The hub's firewall lets this machine in. On a Linux hub: sudo ufw allow from <your network>/24 to any port $port" \
+      "      On a Windows hub: run deploy\\install-windows.ps1 there again as administrator (it opens port $port to your" \
+      "      local network), and set that network to Private in Windows (a Public network keeps the port closed)" >&2
+    if is_tailscale_host "$host"; then
+      printf '%s\n' "   $host is a Tailscale address, so also check:" \
+        "   - On this machine: tailscale status lists the hub, and tailscale ping $host answers." \
+        "     If tailscale ping answers but this check did not, the hub's firewall is dropping port $port." \
+        "   - A Windows hub: run deploy\\install-windows.ps1 there again with -AllowTailscale (port $port from Tailscale)" \
+        "   - A Linux hub with ufw: sudo ufw allow in on tailscale0 to any port $port proto tcp" >&2
+    fi
     virtualbox_hint "$host"
     exit 1
   fi

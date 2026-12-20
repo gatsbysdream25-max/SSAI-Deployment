@@ -109,6 +109,49 @@ class NodePreflight(unittest.TestCase):
         r = self.install(f'http://{FAKE_HUB}:{free_port()}')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('installing anyway', r.stderr)
+        self.assertIn('refused', r.stderr)                             # the warning says why, too
+
+    # 2026-12-20: a node at another site timed out reaching its hub over Tailscale, and the message was the same as for a
+    # hub that was not running. curl's exit code tells them apart.
+    def fake_curl(self, exit_code, message):
+        path = os.path.join(self.bin, 'curl')
+        with open(path, 'w') as f:
+            f.write(f'#!/bin/sh\nprintf 000\necho "curl: ({exit_code}) {message}" >&2\nexit {exit_code}\n')
+        os.chmod(path, 0o755)
+
+    def test_refused_means_the_hub_is_not_running_or_listens_on_itself(self):
+        r = self.install(f'http://{FAKE_HUB}:{free_port()}')          # nothing listens there: a real refusal
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('connection was refused', r.stderr)
+        self.assertIn('127.0.0.1', r.stderr)
+        self.assertNotIn('firewall is dropping', r.stderr)
+
+    def test_timeout_points_at_a_firewall_and_names_the_windows_hub(self):
+        self.fake_curl(28, 'Connection timed out after 8001 milliseconds')
+        r = self.install('http://192.0.2.10:5000')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('firewall is dropping', r.stderr)
+        self.assertIn('install-windows.ps1', r.stderr)
+        self.assertIn('was NOT used', r.stderr)
+        self.assertNotIn('Tailscale address', r.stderr)                # an ordinary LAN address gets no Tailscale hints
+
+    def test_a_tailscale_hub_gets_the_tailscale_hints(self):
+        self.fake_curl(28, 'Connection timed out after 8001 milliseconds')
+        for url in ('http://100.64.0.7:5000', 'http://hub.example-tail.ts.net:5000'):
+            with self.subTest(url=url):
+                r = self.install(url)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('is a Tailscale address', r.stderr)
+                self.assertIn('-AllowTailscale', r.stderr)
+                self.assertIn('ufw allow in on tailscale0 to any port 5000 proto tcp', r.stderr)
+
+    def test_no_route_and_unknown_name_are_told_apart(self):
+        self.fake_curl(7, 'Failed to connect to 192.0.2.10 port 5000 after 3 ms: No route to host')
+        r = self.install('http://192.0.2.10:5000')
+        self.assertIn('no route to 192.0.2.10', r.stderr)
+        self.fake_curl(6, 'Could not resolve host: myhub')
+        r = self.install('http://myhub:5000')
+        self.assertIn('could not be found', r.stderr)
 
     def test_something_else_on_that_port(self):
         r = self.install(self.serve(404))
