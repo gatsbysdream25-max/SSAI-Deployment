@@ -103,6 +103,9 @@ already enrolled with a LAN address can move to the Tailscale one without a new 
 The automatic hub search (by name, `.local`, and the hub's beacon) only works on the same LAN, so it will not find the hub
 from another location; the fixed Tailscale address is what makes that unnecessary.
 
+If you reach the machine with RustDesk, see [rustdesk.md](rustdesk.md): one command makes its sign-ins, failed
+attempts and lockouts show up on the hub.
+
 If the node install says it cannot reach the hub, its "Why:" line tells a dropped connection (a firewall, usually the
 hub's) from a refused one (the hub is not running, or listens only on itself). If `tailscale ping` answers but the check
 does not, it is the hub's firewall.

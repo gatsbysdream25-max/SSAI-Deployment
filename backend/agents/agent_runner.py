@@ -52,6 +52,7 @@ import lineage
 import redteam
 import outbox
 import node_status
+import rustdesk_watch
 ssai_config.ensure_dirs()
 
 try:
@@ -2880,6 +2881,62 @@ class RedTeamAgent(BaseAgent):
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
+# ── RustDesk sign-ins ─────────────────────────────────────────────────────────
+class RustDeskAgent(BaseAgent):
+    """RustDesk checks its own password, so its sign-ins never reach auth.log (2026-12-21). RustDesk is pointed once at
+    a receiver on 127.0.0.1 (sudo rustdesk --option api-server http://127.0.0.1:5098) and reports every connection,
+    sign-in, lockout and file transfer there; rustdesk_watch.py turns them into findings. Without that, RustDesk's own
+    log still shows connections from outside the allowed networks."""
+    name_id = 'RustDeskAgent'
+    role = 'remote_access_monitor'
+    description = 'RustDesk remote-desktop sign-ins, failed attempts and lockouts on this machine'
+    interval = 15
+
+    def setup(self):
+        self.nets = rustdesk_watch.allowed_networks()
+        self.receiver = None
+        try:
+            self.receiver = rustdesk_watch.Receiver(rustdesk_watch.Tracker(self.nets)).start()
+            host, port = self.receiver.address[:2]
+            self.log.info(f'listening for RustDesk audit reports on {host}:{port} '
+                          f'(point RustDesk at it: sudo rustdesk --option api-server http://{host}:{port})')
+        except OSError as e:
+            self.log.warning(f'RustDesk receiver not started ({e}); reading RustDesk\'s log file only')
+        self.log_path = rustdesk_watch.log_file()
+        _resume_offset(self, self.log_path)
+
+    def stop(self):
+        super().stop()
+        if getattr(self, 'receiver', None) is not None:
+            try:
+                self.receiver.close()
+            except Exception:                                  # noqa: BLE001
+                pass
+
+    def _report(self, findings):
+        for f in findings:
+            self._submit(url=f['url'], threat_type=f['threat_type'], severity=f['severity'],
+                         description=f['description'], detected_by=self.name_id)
+
+    def scan(self):
+        if self.receiver is not None:
+            self._report(self.receiver.drain())
+        path = self.log_path
+        if not path or not os.path.exists(path):
+            return
+        _rotated(self, path)
+        try:
+            with open(path, 'r', errors='ignore') as f:
+                f.seek(self._last_pos)
+                lines = f.readlines()
+                self._last_pos = f.tell()
+        except PermissionError:
+            self.log.warning(f'No permission to read {path}')
+            return
+        self._report(rustdesk_watch.log_findings(lines, self.nets))
+        _save_offset(self, path)
+
+
 AGENTS = [
     NetworkScanAgent,
     AuthLogAgent,
@@ -2888,6 +2945,7 @@ AGENTS = [
     ProcessMonitorAgent,
     SocketWatchAgent,
     HostHealthAgent,
+    RustDeskAgent,
     LocalAnalyzerAgent,
     SwarmConsensusAgent,
     ConsensusVerifierAgent,
