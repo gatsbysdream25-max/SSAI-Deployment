@@ -76,6 +76,37 @@ Nothing is sent to an AI provider until you add a key for it, and nothing sensit
 A hub installed with `--standalone`, or inside WSL on Windows, listens on `127.0.0.1` only: just that machine can open it.
 A hub that serves other machines listens on all interfaces. Override either way with `--bind ADDR`.
 
+## A machine at another location
+
+A node on a different network (another house, an office) reaches the hub over [Tailscale](https://tailscale.com), a private
+network between your own machines. **Never forward port 5000 on your router instead:** the hub speaks plain HTTP, so the
+node's credential and every finding would cross the internet unencrypted (see [deploy/tls/README.md](../deploy/tls/README.md)).
+
+1. Install Tailscale on the hub and on the new machine, and sign both in to the same Tailscale account. On a Windows hub
+   that runs SwarmSentinel in WSL, install Tailscale on Windows only, not inside WSL as well.
+2. Let Tailscale reach the hub's port 5000:
+   - Windows hub: run `deploy\install-windows.ps1` again. When Tailscale is installed it adds a firewall rule that lets
+     in Tailscale addresses only (or add `-AllowTailscale`). The summary at the end prints the hub's Tailscale address.
+   - Linux hub with ufw: `sudo ufw allow in on tailscale0 to any port 5000 proto tcp`
+   - The hub must listen beyond `127.0.0.1` (see "Who can open the dashboard" above).
+3. From the new machine, check the hub answers: `curl http://100.x.y.z:5000/health` (the hub's Tailscale address) should
+   print `healthy`.
+4. Enroll with that address. Settings, "Machines" lists the hub's Tailscale address next to its LAN address, and on a
+   Linux hub `deploy/new-node.sh` prints a command for each (`--tailscale` prints only the Tailscale one):
+
+   ```bash
+   sudo deploy/install.sh --role node --hub-url http://100.x.y.z:5000 --enroll-code CODE
+   ```
+
+The Tailscale address stays the same when either machine changes networks, so the node keeps reaching its hub. A node
+already enrolled with a LAN address can move to the Tailscale one without a new code: `sudo ssai-hub set http://100.x.y.z:5000`.
+The automatic hub search (by name, `.local`, and the hub's beacon) only works on the same LAN, so it will not find the hub
+from another location; the fixed Tailscale address is what makes that unnecessary.
+
+If the node install says it cannot reach the hub, its "Why:" line tells a dropped connection (a firewall, usually the
+hub's) from a refused one (the hub is not running, or listens only on itself). If `tailscale ping` answers but the check
+does not, it is the hub's firewall.
+
 ## Blocking bad addresses (ufw) and threat feeds
 
 - The dashboard's "block this address" uses the Ubuntu firewall, `ufw`. The installer installs it on a hub but does **not**
