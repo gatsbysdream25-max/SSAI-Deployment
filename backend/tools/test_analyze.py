@@ -186,11 +186,19 @@ class FallbackPanel(unittest.TestCase):
         self._wp = swarm._WEIGHTS_PATH
         swarm._WEIGHTS_PATH = '/nonexistent-in-tests.json'
         swarm._weights_cache.update(mtime=None, weights={})
+        # The same for the operator's provider switches (instance/ai_providers.json). 2026-12-21: a hub whose
+        # owner had switched ollama-mistral on put it in the normal panel, these tests failed, and deploy/update.sh
+        # refused every update on that hub.
+        self._pp = swarm._PROVIDERS_PATH
+        swarm._PROVIDERS_PATH = '/nonexistent-in-tests.json'
+        swarm._overrides_cache.update(mtime=None, data={})
 
     def tearDown(self):
         swarm._ANALYSIS_TIMEOUT = self._t
         swarm._WEIGHTS_PATH = self._wp
         swarm._weights_cache.update(mtime=None, weights={})
+        swarm._PROVIDERS_PATH = self._pp
+        swarm._overrides_cache.update(mtime=None, data={})
 
     def test_fallback_used_when_primary_answers_nothing(self):
         def boom():
