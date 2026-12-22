@@ -241,5 +241,103 @@ class FallbackPanel(unittest.TestCase):
         self.assertIsNone(a.analyze(Event()))
 
 
+def ollama_voice(name, model, url='http://localhost:11434', verdict='malicious', calls=None, generic=False):
+    """A local Ollama voice that answers without a network: the real provider class, so model_key reads it as Ollama."""
+    cls = swarm._OllamaProvider if generic else swarm._OllamaModelProvider
+    p = cls.__new__(cls)
+    p.name, p.base_url, p.model, p.available, p.problem = name, url, model, True, ''
+
+    def analyze(prompt):
+        if calls is not None:
+            calls.append(name)
+        return json.dumps({'verdict': verdict, 'severity': 'HIGH', 'confidence': 80})
+    p.analyze = analyze
+    return p
+
+
+class OneVotePerModel(unittest.TestCase):
+    """2026-12-21: on the laptop hub the general "ollama" voice fell back to mistral:latest because its own model was not
+    installed, so Mistral answered twice on every finding. One (server, model) is asked once."""
+
+    def setUp(self):
+        self._t = swarm._ANALYSIS_TIMEOUT
+        swarm._ANALYSIS_TIMEOUT = 2.0
+        self._wp, self._pp = swarm._WEIGHTS_PATH, swarm._PROVIDERS_PATH
+        import tempfile
+        switches = os.path.join(tempfile.mkdtemp(), 'ai_providers.json')      # these voices are off by default: switch them on here,
+        with open(switches, 'w') as f:                                          # never through the hub's real file
+            json.dump({'enabled': {n: True for n in ('ollama', 'ollama-mistral', 'ollama-hermes3', 'ollama-gemma4')}}, f)
+        swarm._WEIGHTS_PATH, swarm._PROVIDERS_PATH = '/nonexistent-in-tests.json', switches
+        swarm._weights_cache.update(mtime=None, weights={})
+        swarm._overrides_cache.update(mtime=None, data={})
+        resting = mock.patch.object(swarm.provider_rest, 'is_resting', return_value=False)   # not the hub's real rest list
+        resting.start()
+        self.addCleanup(resting.stop)
+
+    def tearDown(self):
+        swarm._ANALYSIS_TIMEOUT = self._t
+        swarm._WEIGHTS_PATH, swarm._PROVIDERS_PATH = self._wp, self._pp
+        swarm._weights_cache.update(mtime=None, weights={})
+        swarm._overrides_cache.update(mtime=None, data={})
+
+    def test_general_voice_on_a_named_voices_model_is_dropped(self):
+        generic = ollama_voice('ollama', 'mistral:latest', generic=True)          # listed first, as in the config file
+        named = ollama_voice('ollama-mistral', 'mistral')
+        other = ollama_voice('ollama-hermes3', 'hermes3')
+        kept, skipped = swarm.unique_voices([generic, named, other])
+        self.assertEqual([p.name for p in kept], ['ollama-mistral', 'ollama-hermes3'])
+        self.assertEqual(skipped, [('ollama', 'ollama-mistral')])
+
+    def test_localhost_and_loopback_are_the_same_server(self):
+        a = ollama_voice('a', 'gemma4:12b', url='http://localhost:11434/')
+        b = ollama_voice('b', 'gemma4:12b', url='http://127.0.0.1:11434')
+        kept, skipped = swarm.unique_voices([a, b])
+        self.assertEqual([p.name for p in kept], ['a'])
+        self.assertEqual(skipped, [('b', 'a')])
+
+    def test_different_server_or_tag_is_a_separate_voice(self):
+        voices = [ollama_voice('here', 'mistral'), ollama_voice('there', 'mistral', url='http://192.168.0.9:11434'),
+                  ollama_voice('instruct', 'mistral:7b-instruct')]
+        kept, skipped = swarm.unique_voices(voices)
+        self.assertEqual(len(kept), 3)
+        self.assertEqual(skipped, [])
+
+    def test_providers_without_model_or_server_are_never_dropped(self):
+        kept, skipped = swarm.unique_voices([FakeProvider('x', reply('benign')), FakeProvider('y', reply('benign'))])
+        self.assertEqual([p.name for p in kept], ['x', 'y'])
+        self.assertEqual(skipped, [])
+
+    def test_panel_asks_the_shared_model_once_and_logs_it_once(self):
+        calls = []
+        a = panel(ollama_voice('ollama', 'mistral:latest', calls=calls, generic=True),
+                  ollama_voice('ollama-mistral', 'mistral', calls=calls),
+                  ollama_voice('ollama-hermes3', 'hermes3', verdict='suspicious', calls=calls))
+        with self.assertLogs('ai_swarm', 'WARNING') as logs:
+            r1 = a.analyze(Event())
+            r2 = a.analyze(Event())
+        self.assertEqual(sorted(calls), ['ollama-hermes3', 'ollama-hermes3', 'ollama-mistral', 'ollama-mistral'])
+        self.assertEqual(sorted(r1['ai_sources']), ['ollama-hermes3', 'ollama-mistral'])
+        self.assertNotIn('ollama', r1['models'])
+        self.assertEqual(sorted(r2['ai_sources']), sorted(r1['ai_sources']))         # answers arrive in any order
+        self.assertEqual(sum('asks the same model as ollama-mistral' in line for line in logs.output), 1)
+
+    def test_verifier_never_picks_the_same_model_under_another_name(self):
+        generic = ollama_voice('ollama', 'mistral:latest', generic=True)
+        named = ollama_voice('ollama-mistral', 'mistral')
+        gemma = ollama_voice('ollama-gemma4', 'gemma4:12b')
+        a = panel(generic, named, gemma)
+        asked = []
+
+        def fake_call(provider, text, closed=None, prompt=None):
+            asked.append(provider.name)
+            return {'verdict': 'malicious', 'severity': 'HIGH', 'confidence': 70}
+        a._safe_call = fake_call
+        consensus = {'consensus_verdict': 'malicious', 'ai_sources': ['ollama-mistral', 'ollama-gemma4']}
+        with mock.patch.dict(os.environ, {'SSAI_VERIFIER': '1', 'SSAI_VERIFIER_PROVIDER': ''}):
+            out = a.verify(Event(), consensus)
+        self.assertEqual(asked, [])                                   # only the mistral copy was left: nobody to ask
+        self.assertEqual(out['verification']['status'], 'unavailable')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

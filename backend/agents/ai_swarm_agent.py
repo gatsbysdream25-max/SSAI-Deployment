@@ -580,6 +580,46 @@ def _is_local_provider(provider) -> bool:
             and _private_endpoint(getattr(provider, "base_url", "")))
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# One model, one vote (2026-12-21)
+# ──────────────────────────────────────────────────────────────────────────────
+# The general "ollama" voice uses whatever model its server has when its own model (OLLAMA_MODEL) is not installed. On the
+# laptop hub that was mistral:latest, the same model as the "ollama-mistral" voice, so Mistral, the weakest model measured,
+# voted twice on every finding. Two voices that ask the same model on the same server are one opinion: ask it once.
+_GENERIC_VOICES = ("ollama",)                    # voices whose model depends on what the server has, not on their name
+
+
+def model_key(provider):
+    """(server, model) that this provider really asks, or None when either is unknown (then it is never treated as a copy)."""
+    model = str(getattr(provider, "model", "") or "").strip().lower()
+    server = str(getattr(provider, "base_url", "") or getattr(provider, "endpoint", "") or "").strip().lower().rstrip("/")
+    if not model or not server:
+        return None
+    if isinstance(provider, (_OllamaProvider, _OllamaModelProvider)) and ":" not in model:
+        model += ":latest"                       # Ollama reads "mistral" as "mistral:latest"
+    for same in ("://localhost", "://[::1]"):
+        server = server.replace(same, "://127.0.0.1")
+    return server, model
+
+
+def unique_voices(providers: List):
+    """(kept, skipped): the providers with every (server, model) asked once, in their original order, and
+    [(skipped name, name of the voice that asks that model)]. A named voice is kept before a general one."""
+    order = sorted(range(len(providers)), key=lambda i: getattr(providers[i], "name", "") in _GENERIC_VOICES)
+    owner: Dict[tuple, int] = {}
+    dropped: Dict[int, str] = {}
+    for i in order:
+        key = model_key(providers[i])
+        if key is None:
+            continue
+        if key in owner:
+            dropped[i] = providers[owner[key]].name
+        else:
+            owner[key] = i
+    kept = [p for i, p in enumerate(providers) if i not in dropped]
+    return kept, [(providers[i].name, by) for i, by in sorted(dropped.items())]
+
+
 def _cloud_threat_json(threat_event, destination=None) -> Optional[str]:
     """The threat as a cloud provider may see it: severity, type and a summary passed through
     sanitizer.sanitize_for_cloud (internal IPs, host names, MACs, e-mails and home paths become stable tokens).
@@ -1031,7 +1071,7 @@ class AiSwarmAnalyzer:
         weights = load_weights()
         overrides = load_provider_overrides()
         reserved = verifier_ids()
-        primary = [p for p in self._providers if panel_allowed(p, overrides, weights) and p.name not in reserved]
+        primary = self._one_vote_per_model([p for p in self._providers if panel_allowed(p, overrides, weights) and p.name not in reserved])
         injection = injection_guard.scan(self._raw_threat_json(threat_event))
         if injection:
             log.warning(f"AI panel: threat {getattr(threat_event, 'id', '?')} contains text addressed to the AI ({injection}); "
@@ -1050,6 +1090,7 @@ class AiSwarmAnalyzer:
                     and (_is_local_provider(p) or provider_approval.cloud_allowed(p.name))]
         if injection:
             fallback = [p for p in fallback if _is_local_provider(p)]
+        fallback = self._one_vote_per_model(fallback)
         if not fallback:
             return None
         log.warning(f"AI panel: primary panel gave no answer for threat {getattr(threat_event, 'id', '?')}; "
@@ -1061,6 +1102,18 @@ class AiSwarmAnalyzer:
             result["challenge"] = {"ran": False, "why": "stand-in panel"}
             apply_quorum_policy(result, fallback, "fallback", injection)
         return result
+
+    def _one_vote_per_model(self, providers: List) -> List:
+        """`providers` with every (server, model) asked once (see unique_voices). Each skipped pair is logged once, not on
+        every finding."""
+        kept, skipped = unique_voices(providers)
+        logged = self.__dict__.setdefault("_duplicates_logged", set())
+        for name, by in skipped:
+            if (name, by) not in logged:
+                logged.add((name, by))
+                log.warning(f"AI panel: {name} asks the same model as {by} on the same server; only {by} is asked, "
+                            f"so that model gets one vote (give {name} a model of its own to make it a separate voice)")
+        return kept
 
     # ── Challenge round (plan section 3 rule 8; decision 6: high and critical only) ────────────────────────────────
     _CHALLENGE_SEVERITIES = frozenset(s.strip().upper() for s in os.environ.get("SSAI_CHALLENGE_SEVERITIES", "HIGH,CRITICAL").split(",") if s.strip())
@@ -1192,6 +1245,9 @@ class AiSwarmAnalyzer:
             pool = [p for p in pool if usage_caps.deployment_allowed(model_config.get(p.name))]      # e.g. Kimi never in a bank
             if (consensus.get("quorum") or {}).get("injection"):
                 pool = [p for p in pool if _is_local_provider(p)]            # text addressed to the AI goes to no cloud service
+            voters = set(consensus.get("ai_sources") or [])
+            asked = {model_key(p) for p in self._providers if p.name in voters} - {None}
+            pool = [p for p in pool if model_key(p) not in asked]            # the same model under another name is no second opinion
             chosen = verifier.pick(pool, consensus, self._providers, prefer_local=_is_local_provider)
             if chosen is None:
                 hint = "" if reserved else " (reserve one with SSAI_VERIFIER_PROVIDER)"
