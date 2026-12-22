@@ -98,8 +98,33 @@ def build_dataset(feed_rows, n, seed):
     return items
 
 
+class _FindingEvent:
+    """A finding case in the shape production hands the panel (agent_runner._ThreatEventAdapter), so the benchmark sends
+    exactly what the live panel would see."""
+    class _Sev:
+        def __init__(self, raw):
+            self.name = (raw or 'medium').upper()
+
+    def __init__(self, f):
+        self.title = f['description']
+        self.category = f['type']
+        self.severity = self._Sev(f['severity'])
+        self.source = f['url']
+        self.detail = f['description']
+        self.agent = f['detected_by']
+
+
+def _swarm():
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:0] = [os.path.join(os.path.dirname(here), 'agents'), os.path.dirname(here)]
+    import ai_swarm_agent
+    return ai_swarm_agent
+
+
 def blind_threat_json(item):
     """Same fields production sends (title/category/severity/source/detail/agent) with NO label information."""
+    if 'finding' in item:                                   # a finding case: production's own builder, never the expected answer
+        return _swarm().AiSwarmAnalyzer._raw_threat_json(_FindingEvent(item['finding']))
     return json.dumps({
         'title': 'Network indicator to assess', 'category': 'url', 'severity': 'MEDIUM',
         'source': item['url'], 'detail': 'URL observed in network traffic. Judge the indicator itself.',
@@ -111,6 +136,11 @@ def gated_threat_json(item, provider_name):
     """What a CLOUD provider may be asked in a benchmark: the same sanitizer.sanitize_for_cloud copy production sends, written to
     the same cloud audit log (audit F-12). None means the gate refused, so nothing is sent. A model on this network gets the
     plain blind_threat_json instead."""
+    if 'finding' in item:                                   # production's cloud copy of a finding (sanitized, audited)
+        try:
+            return _swarm()._cloud_threat_json(_FindingEvent(item['finding']), f'benchmark:{provider_name}')
+        except Exception:  # noqa: BLE001 -- fail closed
+            return None
     try:
         here = os.path.dirname(os.path.abspath(__file__))
         sys.path[:0] = [os.path.dirname(here)]
@@ -377,6 +407,64 @@ def evaluate(items, results, consensus_fn, weights_doc=None):
     return out
 
 
+def evaluate_run(items, results, consensus_fn, weights_doc=None):
+    """evaluate() on the two-class cases (malicious/benign), plus, for finding cases, the three-way table per area. A
+    suspicious case has no two-class label, so its answers are kept out of the two-class scoring entirely."""
+    binary = [i for i in items if i.get('label') in (0, 1)]
+    ids = {i['id'] for i in binary}
+    ev = evaluate(binary, {n: {k: v for k, v in r.items() if k in ids} for n, r in results.items()}, consensus_fn, weights_doc)
+    if any('area' in i for i in items):
+        ev['by_area'] = area_table(items, results, consensus_fn)
+    return ev
+
+
+PANEL = 'panel (plain majority)'
+
+
+def _area_cell():
+    return {'n': 0, 'exact': 0, 'missed': 0, 'false_alarm': 0, 'no_answer': 0}
+
+
+def area_table(items, results, consensus_fn):
+    """Three-way scoring of finding cases, per model and per area, plus the production consensus over every model that
+    answered (equal weights). exact: the answer matches the expected one. missed: an attack called benign (the costly
+    mistake). false_alarm: something benign called malicious. Suspicious cases count here, not in the two-class tables."""
+    names = [n for n, r in results.items() if any(v.get('verdict') for v in r.values())]
+    answers = {n: {i['id']: (results[n].get(i['id']) or {}).get('verdict') for i in items} for n in names}
+    if len(names) >= 2:
+        answers[PANEL] = {i['id']: production_consensus({n: results[n].get(i['id'], {'verdict': None}) for n in names}, consensus_fn)
+                          for i in items}
+    table = {}
+    for n, by_id in answers.items():
+        rows = {}
+        for i in items:
+            for area in (i['area'], 'all'):
+                c = rows.setdefault(area, _area_cell())
+                v = by_id.get(i['id'])
+                c['n'] += 1
+                if v is None:
+                    c['no_answer'] += 1
+                    continue
+                c['exact'] += v == i['expect']
+                c['missed'] += i['expect'] == 'malicious' and v == 'benign'
+                c['false_alarm'] += i['expect'] == 'benign' and v == 'malicious'
+        table[n] = rows
+    best = {}
+    for area in sorted({i['area'] for i in items}):
+        ranked = sorted(((n, rows[area]) for n, rows in table.items() if n != PANEL and area in rows),
+                        key=lambda kv: (-kv[1]['exact'], kv[1]['missed'], kv[1]['false_alarm']))
+        if ranked:
+            best[area] = ranked[0][0]
+    wrong = []
+    for i in items:
+        given = {n: answers[n].get(i['id']) for n in names}
+        off = [n for n, v in given.items() if v and v != i['expect']]
+        if given and len(off) * 2 > len([v for v in given.values() if v]):
+            wrong.append({'id': i['id'], 'area': i['area'], 'expect': i['expect'], 'indicator': i['url'],
+                          'answers': {n: v for n, v in given.items() if v}})
+    return {'table': table, 'best_per_area': best, 'mostly_wrong': wrong}
+
+
 # ───────────────────────── report ─────────────────────────
 
 def _pct(x):
@@ -390,10 +478,37 @@ def _ci(t):
 def render_markdown(meta_run, items, ev, meta):
     """Turn the evaluation results into the Markdown report people read."""
     L = []
+    findings = any('finding' in i for i in items)
     pos = sum(1 for i in items if i['label'])
-    L += [f"# AI benchmark {meta_run['when']}", '',
-          f"- items: {len(items)} ({pos} malicious from URLhaus, {len(items) - pos} benign), seed {meta_run['seed']}, blind prompt (indicator only)",
-          f"- groups: {meta_run['groups']}", f"- code: {meta_run['commit']}", '']
+    if findings:
+        sus = sum(1 for i in items if i.get('expect') == 'suspicious')
+        L += [f"# AI benchmark {meta_run['when']} (findings)", '',
+              f"- items: {len(items)} findings written the way the sensors word them: {pos} malicious, "
+              f"{len(items) - pos - sus} benign, {sus} suspicious. The two-class tables use the malicious and benign ones; "
+              f"the area table uses all of them.",
+              '- each model gets exactly what production sends the panel (title, type, severity, indicator, description, sensor)',
+              f"- code: {meta_run['commit']}", '']
+    else:
+        L += [f"# AI benchmark {meta_run['when']}", '',
+              f"- items: {len(items)} ({pos} malicious from URLhaus, {len(items) - pos} benign), seed {meta_run['seed']}, blind prompt (indicator only)",
+              f"- groups: {meta_run['groups']}", f"- code: {meta_run['commit']}", '']
+    a = ev.get('by_area')
+    if a:
+        areas = sorted({i['area'] for i in items})
+        L += ['## Right answer per area (malicious / suspicious / benign must match exactly)', '',
+              '| model | ' + ' | '.join(areas) + ' | all | attacks called benign | benign called malicious | no answer |',
+              '|---|' + '---|' * (len(areas) + 4)]
+        for n, rows in sorted(a['table'].items(), key=lambda kv: (kv[0] == PANEL, -kv[1]['all']['exact'])):
+            cells = [f"{rows[x]['exact']}/{rows[x]['n']}" if x in rows else '' for x in areas]
+            t = rows['all']
+            L.append(f"| {n} | " + ' | '.join(cells) + f" | **{_pct(_ratio(t['exact'], t['n']))}** | {t['missed']} | {t['false_alarm']} | {t['no_answer']} |")
+        L += ['', 'Best single model per area (most right answers, then fewest missed attacks, then fewest false alarms): '
+              + ', '.join(f'{k}: {v}' for k, v in a['best_per_area'].items()), '']
+        if a['mostly_wrong']:
+            L += ['### Findings most models got wrong', '', '| case | area | expected | answers |', '|---|---|---|---|']
+            L += [f"| {w['id']} `{w['indicator'][:40]}` | {w['area']} | {w['expect']} | "
+                  + ', '.join(f'{n}: {v}' for n, v in w['answers'].items()) + ' |' for w in a['mostly_wrong'][:15]]
+            L.append('')
     for mode in ('strict', 'lenient'):
         L += [f"## {mode.capitalize()} ({'malicious only counts as a detection' if mode == 'strict' else 'malicious OR suspicious counts as a detection'})", '',
               '| provider | model | scored | precision | recall (95% CI) | false-pos rate (95% CI) | F1 | accuracy |', '|---|---|---|---|---|---|---|---|']
@@ -439,6 +554,11 @@ def render_markdown(meta_run, items, ev, meta):
         L += ['## Indicators most providers got wrong', '', '| indicator | truth | group | wrong |', '|---|---|---|---|']
         L += [f"| `{h['url'][:70]}` | {h['label']} | {h['group']} | {h['wrong']} |" for h in ev['hard_items']]
         L.append('')
+    if findings:
+        L += ['## Caveats', '', '- Small samples: a handful of cases per area. Read the table as direction, not as a final score.',
+              '- The expected answers are one careful analyst\'s call from the same evidence; "suspicious" cases are the judgement calls.',
+              '- The cases are written, not captured live: they follow the sensors\' wording, but real findings vary more.', '']
+        return '\n'.join(L)
     L += ['## Caveats', '', '- Small samples: read the confidence intervals, not just the point estimates.',
           '- "malicious" labels are URLhaus listings that were online at collection time; the AIs judge the URL text only.',
           '- Benign labels are curated well-known URLs; a real network also has long-tail benign traffic this list cannot cover.',
@@ -492,7 +612,7 @@ def build_real_providers(args):
         reg = swarm._REGISTRY_BY_ID.get(getattr(provider, 'registry_id', provider.name), {})
         return swarm._PROMPT.format(specialty=reg.get('specialty', 'General Cybersecurity'),
                                     focus=reg.get('focus', 'Focus on threat severity, attack type, and recommended action.'),
-                                    threat_json=threat_json)
+                                    threat_json=swarm.injection_guard.fence_safe(threat_json))     # as production's _safe_call does
     return local, cloud, prompt_fn, swarm.AiSwarmAnalyzer._consensus
 
 
@@ -606,13 +726,16 @@ def merge_main(args):
     for i in items:
         groups[i['group']] = groups.get(i['group'], 0) + 1
     wdoc = json.load(open(args.validate_weights)) if getattr(args, 'validate_weights', None) else None
-    ev = evaluate(items, results, load_consensus_fn(), wdoc)
+    ev = evaluate_run(items, results, load_consensus_fn(), wdoc)
     return emit(args, items, results, meta, ev, groups, tag='-merged')
 
 
 def main(argv=None):
     """Command-line entry point: build the indicator set, ask every provider, score the answers and write the report."""
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--dataset', choices=['urls', 'findings'], default='urls',
+                    help='urls: URLhaus links against safe links (default); findings: labelled cases worded like the '
+                         "sensors' own findings, scored per area (finding_cases.py)")
     ap.add_argument('--n', type=int, default=15, help='indicators per class (malicious and benign), default 15')
     ap.add_argument('--seed', type=int, default=7)
     ap.add_argument('--local', action='append', help='local Ollama model as label=http://host:11434|model (repeatable)')
@@ -639,6 +762,10 @@ def main(argv=None):
         return merge_main(args)
     if args.items_from:
         items = json.load(open(args.items_from))['items']
+    elif args.dataset == 'findings':
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import finding_cases
+        items = finding_cases.items()
     else:
         if args.urlhaus_file:
             text = open(args.urlhaus_file, encoding='utf-8', errors='replace').read()
@@ -671,7 +798,7 @@ def main(argv=None):
     cfg = {'rpm': args.rpm, 'rpm_for': rpm_for, 'local_pause': args.local_pause, 'max_errors': args.max_errors, 'progress': True}
     results, meta = run_benchmark(items, local, cloud, prompt_fn, cfg)
     wdoc = json.load(open(args.validate_weights)) if getattr(args, 'validate_weights', None) else None
-    ev = evaluate(items, results, consensus_fn, wdoc)
+    ev = evaluate_run(items, results, consensus_fn, wdoc)
     return emit(args, items, results, meta, ev, groups)
 
 if __name__ == '__main__':

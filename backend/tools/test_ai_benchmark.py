@@ -483,5 +483,93 @@ class TestEvaluate(unittest.TestCase):
         self.assertIn('n/a', md)                      # the dead provider has no scores, and that must not crash
 
 
+class TestFindingCases(unittest.TestCase):
+    """2026-12-22: --dataset findings scores models on findings worded like the sensors' own, per area."""
+
+    def setUp(self):
+        import finding_cases
+        self.F = finding_cases
+        self.items = finding_cases.items()
+
+    def test_cases_are_well_formed(self):
+        ids = [i['id'] for i in self.items]
+        self.assertEqual(len(ids), len(set(ids)))
+        for i in self.items:
+            self.assertIn(i['area'], self.F.AREAS)
+            self.assertIn(i['expect'], ('malicious', 'suspicious', 'benign'))
+            self.assertEqual(i['label'], {'malicious': 1, 'benign': 0, 'suspicious': None}[i['expect']])
+            self.assertTrue(i['finding']['description'] and i['finding']['detected_by'])
+        for area in self.F.AREAS:                                     # every area has a case that should not raise the alarm
+            self.assertTrue(any(i['area'] == area and i['expect'] != 'malicious' for i in self.items), area)
+
+    def test_no_real_addresses_in_the_cases(self):
+        import re
+        text = json.dumps([i['finding'] for i in self.items])
+        public = set(re.findall(r'\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b', text))
+        self.assertTrue(all(ip.startswith(('192.0.2.', '198.51.100.', '203.0.113.')) for ip in public), public)
+
+    def test_models_get_what_production_sends_and_never_the_answer(self):
+        item = self.items[0]
+        sent = json.loads(B.blind_threat_json(item))
+        self.assertEqual(sorted(sent), ['agent', 'category', 'detail', 'severity', 'source', 'title'])
+        self.assertEqual(sent['detail'], item['finding']['description'])
+        self.assertEqual(sent['severity'], item['finding']['severity'].upper())   # the keys above: no expected answer is sent
+
+    def test_the_cloud_copy_is_production_sanitized(self):
+        import tempfile
+        import sanitizer
+        orig = sanitizer.audit_path
+        sanitizer.audit_path = lambda: os.path.join(tempfile.mkdtemp(), 'cloud_audit.jsonl')
+        try:
+            out = json.loads(REAL_GATE(self.items[0], 'groq'))
+        finally:
+            sanitizer.audit_path = orig
+        self.assertEqual(sorted(out), ['category', 'note', 'severity', 'summary'])   # production's cloud shape (_cloud_threat_json)
+        self.assertIn('Brute-force', out['summary'])
+
+    def scored(self, answers):
+        """Two fake models over all cases: `answers` maps model name -> function(item) -> verdict."""
+        results = {n: {i['id']: {'verdict': fn(i), 'confidence': 80, 'severity': 'HIGH', 'latency': 0.1, 'error': None}
+                       for i in self.items} for n, fn in answers.items()}
+        return B.evaluate_run(self.items, results, consensus_stub)
+
+    def test_area_table_counts_right_answers_missed_attacks_and_false_alarms(self):
+        ev = self.scored({'perfect': lambda i: i['expect'],
+                          'paranoid': lambda i: 'malicious',
+                          'trusting': lambda i: 'benign'})
+        t = ev['by_area']['table']
+        n = len(self.items)
+        mal = sum(1 for i in self.items if i['expect'] == 'malicious')
+        ben = sum(1 for i in self.items if i['expect'] == 'benign')
+        self.assertEqual(t['perfect']['all'], {'n': n, 'exact': n, 'missed': 0, 'false_alarm': 0, 'no_answer': 0})
+        self.assertEqual(t['paranoid']['all']['false_alarm'], ben)
+        self.assertEqual(t['trusting']['all']['missed'], mal)
+        self.assertIn(B.PANEL, t)
+        self.assertTrue(all(v == 'perfect' for v in ev['by_area']['best_per_area'].values()))
+
+    def test_suspicious_cases_stay_out_of_the_two_class_scores(self):
+        ev = self.scored({'perfect': lambda i: i['expect'], 'other': lambda i: 'benign'})
+        two_class = sum(1 for i in self.items if i['label'] in (0, 1))
+        self.assertEqual(ev['providers']['perfect']['strict']['scored'], two_class)
+        self.assertEqual(ev['providers']['perfect']['strict']['accuracy'], 1.0)
+
+    def test_report_shows_the_area_table(self):
+        ev = self.scored({'perfect': lambda i: i['expect'], 'other': lambda i: 'suspicious'})
+        md = B.render_markdown({'when': 'now', 'seed': 0, 'groups': {}, 'commit': 'x'}, self.items, ev,
+                               {'perfect': {'model': 'm'}, 'other': {'model': 'm'}})
+        self.assertIn('Right answer per area', md)
+        self.assertIn('Best single model per area', md)
+        self.assertNotIn('URLhaus', md)
+
+    def test_dry_run_with_findings_calls_no_model(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+        buf = io.StringIO()
+        with mock.patch.object(B, 'build_real_providers', return_value=([], [], PROMPT, consensus_stub)), redirect_stdout(buf):
+            self.assertEqual(B.main(['--dataset', 'findings', '--dry-run']), 0)
+        self.assertIn(f'dataset: {len(self.items)} items', buf.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
