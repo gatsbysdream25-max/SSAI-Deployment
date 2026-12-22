@@ -1636,9 +1636,49 @@ class LocalAnalyzerAgent(BaseAgent):
          'timeout': 150, 'every': 900, 'prompt': _prompt_low},
     )
 
+    # (2026-12-22) The high tier asked for llama3, which the laptop hub never had: Ollama answered 404 for every threat, every
+    # 5 minutes (158 times in 12 hours), and the log filled with it. A tier now checks that its server has its model first
+    # (one cheap /api/tags call), and while the model is missing it says so once and checks again only every MODEL_RECHECK
+    # seconds. It never swaps in another model: picking "whatever is installed" is what made one model vote twice (item 7).
+    MODEL_RECHECK = 600
+
     def setup(self):
         self._analyzed = _BoundedSet(10000)
         self._next_due = {}
+        self._missing = {}                       # tier label -> time.monotonic() at which to look for its model again
+
+    def _model_ready(self, tier):
+        """The name to send Ollama for this tier's model ('llama3' may be installed as 'llama3:latest'), or None when the
+        tier should sit this cycle out: its model is not installed (said once, rechecked every MODEL_RECHECK seconds) or
+        its server is not answering (retried next cycle)."""
+        from ai_providers import installed_name
+        label, now = tier['label'], time.monotonic()
+        if now < self._missing.get(label, 0):
+            return None
+        try:
+            r = SESSION.get(f"{tier['host']}/api/tags", timeout=5)
+            r.raise_for_status()
+            names = [m.get('name') for m in r.json().get('models', []) if isinstance(m, dict) and m.get('name')]
+        except (requests.exceptions.RequestException, ValueError) as e:
+            self.log.warning(f"{label}: Ollama at {tier['host']} is not answering ({type(e).__name__}); trying again next cycle")
+            return None
+        name = installed_name(tier['model'], names)
+        if name is None:
+            self._model_missing(tier, now)
+            return None
+        if label in self._missing:
+            del self._missing[label]
+            self.log.info(f"{label}: model '{name}' is installed now; analysis resumes")
+        return name
+
+    def _model_missing(self, tier, now):
+        """Pause this tier until MODEL_RECHECK seconds from now; the warning is written only when the pause starts."""
+        label = tier['label']
+        if label not in self._missing:
+            self.log.warning(f"{label}: model '{tier['model']}' is not installed on {tier['host']}; this tier is paused and "
+                             f"checks again every {self.MODEL_RECHECK // 60} minutes (run: ollama pull {tier['model']}, or "
+                             f"choose an installed model for it in Settings)")
+        self._missing[label] = now + self.MODEL_RECHECK
 
     def scan(self):
         """Run each tier that is due: take up to 3 unanalyzed threats of its severity, ask its model and save the answer."""
@@ -1655,10 +1695,13 @@ class LocalAnalyzerAgent(BaseAgent):
             r = _api_get(f"{API}/threats/?unanalyzed=true&{tier['query']}&limit=5", timeout=5)
             threats = r.json() if r.status_code == 200 else []
             batch = [t for t in threats if t.get('id') not in self._analyzed][:3]
+            model = self._model_ready(tier) if batch else None      # nothing to judge: no need to ask the server anything
+            if model is None:
+                return
             for threat in batch:
                 try:
                     resp = SESSION.post(f"{tier['host']}/api/generate",
-                                         json={'model': tier['model'], 'prompt': tier['prompt'](threat), 'stream': False,
+                                         json={'model': model, 'prompt': tier['prompt'](threat), 'stream': False,
                                                'keep_alive': model_config.ollama_keep_alive()},
                                          timeout=tier['timeout'])
                 except requests.exceptions.RequestException as e:
@@ -1669,12 +1712,15 @@ class LocalAnalyzerAgent(BaseAgent):
                     analysis = resp.json().get('response', '')
                     self.log.info(f'{label} analysis for threat {threat["id"]}: {analysis[:100]}')
                     put = SESSION.put(f'{API}/threats/{threat["id"]}',
-                                       json={'ai_analyzed': True, 'ai_verdict': {'analysis': analysis, 'model': tier['model']}},
+                                       json={'ai_analyzed': True, 'ai_verdict': {'analysis': analysis, 'model': model}},
                                        headers=_headers(), timeout=5)
                     # Only mark analyzed once the verdict is confirmed saved: setting it before the HTTP call let a
                     # timeout orphan the threat for good (ai_analyzed stayed False).
                     if put.status_code == 200:
                         self._analyzed.add(threat['id'])
+                elif resp.status_code == 404:                         # removed since the check: pause, don't ask again per threat
+                    self._model_missing(tier, time.monotonic())
+                    return
                 else:
                     self.log.warning(f'{label} returned {resp.status_code} for threat {threat["id"]}')
         except Exception as e:
