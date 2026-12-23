@@ -10,7 +10,7 @@ import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(os.path.dirname(HERE), 'agents')]
+sys.path[:0] = [os.path.join(os.path.dirname(HERE), 'agents'), os.path.dirname(HERE)]
 import intel as I  # noqa: E402
 
 
@@ -223,13 +223,13 @@ class Persistence(unittest.TestCase):
         self.s.save(self.path)
         with open(self.path) as f:
             before = f.read()
-        orig = json.dump
-        json.dump = lambda *a, **k: (_ for _ in ()).throw(OSError('disk full'))
+        orig = os.fsync
+        os.fsync = lambda fd: (_ for _ in ()).throw(OSError('disk full'))
         try:
             with self.assertRaises(OSError):
                 self.s.save(self.path)
         finally:
-            json.dump = orig
+            os.fsync = orig
         with open(self.path) as f:
             self.assertEqual(f.read(), before)
         self.assertEqual(os.listdir(os.path.dirname(self.path)), ['intel.json'])

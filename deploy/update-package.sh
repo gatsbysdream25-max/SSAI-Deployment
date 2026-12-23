@@ -113,7 +113,10 @@ verify_signature() {
 
 # unpack_and_inspect: unpack into $WORK/new and make sure it is a SwarmSentinel package of the version it claims to be.
 unpack_and_inspect() {
-  if tar tzf "$WORK/package.tar.gz" | grep -qE '(^/|(^|/)\.\.(/|$))'; then
+  # Listed to a file first: with `tar | grep -q`, grep stops at the first bad path, tar dies of the closed pipe, and
+  # pipefail turned that into "no bad path found", so a large package with one early got through this check.
+  tar tzf "$WORK/package.tar.gz" > "$WORK/listing" || die "the package cannot be read (damaged?); nothing was changed"
+  if grep -qE '(^/|(^|/)\.\.(/|$))' "$WORK/listing"; then
     die "the package contains paths that point outside its own folder; refusing it"
   fi
   mkdir -p "$WORK/new"
@@ -195,8 +198,8 @@ main() {
   parse_arguments "$@"
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   REPO="${TARGET:-$SCRIPT_DIR}"            # the install being updated; normally the folder this script lives in
+  . "$SCRIPT_DIR/deploy/update-lib.sh"      # first: it defines die and log
   [ -f "$REPO/backend/app.py" ] || die "$REPO is not a SwarmSentinel install"
-  . "$SCRIPT_DIR/deploy/update-lib.sh"
   cd "$REPO"
   PY="$REPO/swarmsentinel-env/bin/python3"
   [ -x "$PY" ] || die "no virtualenv at $REPO/swarmsentinel-env (run deploy/install.sh first)"

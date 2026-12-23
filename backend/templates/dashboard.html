@@ -139,6 +139,7 @@
     .badge-running  { background: #052a14; color: var(--green); }
     .badge-scanning { background: #052533; color: var(--accent); }
     .badge-idle     { background: #1e2535; color: var(--text-muted); }
+    .badge-failing  { background: #3a1520; color: var(--red); }
     .badge-error    { background: #3b0606; color: var(--red); }
     .badge-stopped  { background: #1e2535; color: #475569; }
     .agent-desc  { display: none; }
@@ -1379,8 +1380,8 @@ const HOME_COPY = {
                            desc: "A network port that's normally closed showed up open on one of your devices. Often a smart-home gadget or app doing this on purpose — worth confirming you recognize it." },
   'disk-full':           { icon: '💾', lvl: 'review',    title: 'A computer is running low on storage',
                            desc: 'One of the machines being watched is running out of disk space. Left alone, this can slow things down or cause a crash.' },
-  'service-failure':     { icon: '⚙️', lvl: 'review',    title: 'A background service stopped and restarted',
-                           desc: 'Part of the monitoring system stopped unexpectedly. It was restarted automatically — just letting you know it happened.' },
+  'service-failure':     { icon: '⚙️', lvl: 'review',    title: 'A background service stopped',
+                           desc: 'A service this machine depends on was running and then was not. It may have come back by itself after an update; check that it is running now.' },
   'unexpected-listener': { icon: '📡', lvl: 'attention', title: 'A program started accepting connections unexpectedly',
                            desc: "New software is listening for network connections. Worth confirming it's something you installed on purpose." },
   'dns-anomaly':         { icon: '🌐', lvl: 'review',    title: 'Unusual internet lookup pattern',
@@ -2275,7 +2276,7 @@ function renderLocalAgents(agents) {
         <div class="agent-badge badge-${esc(a.status || 'idle')}">${esc(a.status || 'idle')}</div>
         <div class="agent-stats">${esc(String(scans))} scans · ${esc(String(found))} found · ${esc(lastScan)}</div>
         ${agentToggle(a.name)}
-        ${a.last_error ? `<div class="agent-err">${esc(a.last_error.slice(0,70))}</div>` : ''}
+        ${a.last_error ? `<div class="agent-err" title="${esc(a.last_error)}">${esc(a.last_error.slice(0,160))}</div>` : ''}
       </div>`;
     }).join('');
 

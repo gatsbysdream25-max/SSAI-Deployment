@@ -112,7 +112,7 @@ check_release_key() {
   local signers="$NEW/deploy/release-signers" listed
   listed="$( [ -f "$signers" ] && grep -vE '^[[:space:]]*(#|$)' "$signers" | while IFS= read -r line; do key_of "$line"; done || true)"
   if [ -n "$SIGNER" ]; then
-    printf '%s\n' "$listed" | grep -qxF "$SIGNER" \
+    grep -qxF "$SIGNER" <<< "$listed" \
       || die "the package does not list the key given by --signer in deploy/release-signers, so its updates would not be checked against it; nothing was installed"
     return 0
   fi
@@ -193,7 +193,10 @@ download_and_check() {
 }
 
 unpack_and_inspect() {
-  if tar tzf "$WORK/package.tar.gz" | grep -qE '(^/|(^|/)\.\.(/|$))'; then
+  # Listed to a file first: with `tar | grep -q`, grep stops at the first bad path, tar dies of the closed pipe, and
+  # pipefail turned that into "no bad path found", so a large package with one early got through this check.
+  tar tzf "$WORK/package.tar.gz" > "$WORK/listing" || die "the package cannot be read (damaged?); nothing was installed"
+  if grep -qE '(^/|(^|/)\.\.(/|$))' "$WORK/listing"; then
     die "the package contains paths that point outside its own folder; refusing it"
   fi
   mkdir -p "$WORK/new"

@@ -279,21 +279,8 @@ def set_admin_password(pw, path=None):
     problem = password_problem(pw)
     if problem:
         raise ValueError(problem)
-    import tempfile
-    path = path or admin_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.admin-')
-    try:
-        with os.fdopen(fd, 'w') as f:
-            json.dump({'password_hash': generate_password_hash(pw), 'updated': int(time.time())}, f)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    import atomic_file
+    atomic_file.write_json(path or admin_path(), {'password_hash': generate_password_hash(pw), 'updated': int(time.time())}, mode=0o600)
     _admin_cache.update(mtime=None, data=None)
 
 

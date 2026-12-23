@@ -55,7 +55,7 @@ def classify_target(raw):
         if parts.scheme.lower() not in _WEB_SCHEMES:
             raise TargetError(f'"{parts.scheme}://" addresses are internal monitors, not something that can be blocked')
     else:
-        host = re.split(r'[/?#]', s, 1)[0]
+        host = re.split(r'[/?#]', s, maxsplit=1)[0]
         if host.startswith('[') and ']' in host:                    # [2001:db8::5]:4444 (IPv6 with a port)
             host = host[1:host.index(']')]
         elif host.count(':') == 1:                                 # host:port (a bare IPv6 literal has several colons)

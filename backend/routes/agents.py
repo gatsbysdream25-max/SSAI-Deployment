@@ -109,6 +109,7 @@ def register_agent():
     else:
         agent.last_seen   = datetime.now(timezone.utc)
         agent.status      = 'active'
+        agent.last_error  = None                     # it has just (re)started: an old error no longer applies
         agent.role        = _text(data, 'role', 100, agent.role or '')
         agent.description = _text(data, 'description', 300, agent.description or '')
         agent.hostname    = _text(data, 'hostname', 200, agent.hostname or '')
@@ -147,6 +148,8 @@ def heartbeat():
                 setattr(agent, column, max(0, min(_MAX_COUNT, int(data[key]))))
             except (TypeError, ValueError, OverflowError):            # OverflowError: Infinity is accepted by the JSON parser
                 pass
+    if 'last_error' in data:                         # '' clears it
+        agent.last_error = _text(data, 'last_error', 300) or None
     if data.get('last_scan'):
         try:
             agent.last_scan = datetime.fromisoformat(data['last_scan'])

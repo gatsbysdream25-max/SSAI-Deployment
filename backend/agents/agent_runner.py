@@ -200,9 +200,9 @@ def register(name, role, description, agent_type='scanner'):
         _warn_api(f'register {name}', e)
 
 def heartbeat(name, status='active', scan_count=None, threat_count=None, last_scan=None,
-              provider_health=None):
+              provider_health=None, last_error=None):
     """Send the hub a 'still alive' ping with the agent's counters; without regular heartbeats the dashboard would
-    show the agent as dead. Optional fields are only sent when given."""
+    show the agent as dead. Optional fields are only sent when given; last_error='' clears an earlier error."""
     payload = {'agentId': _agent_id(name), 'name': _agent_id(name), 'status': status, 'hostname': HOSTNAME,
                'version': _my_version()}
     if scan_count is not None:
@@ -213,6 +213,8 @@ def heartbeat(name, status='active', scan_count=None, threat_count=None, last_sc
         payload['last_scan'] = last_scan
     if provider_health is not None:
         payload['provider_health'] = provider_health
+    if last_error is not None:
+        payload['last_error'] = last_error
     try:
         r = SESSION.post(f'{API}/agents/heartbeat', json=payload, headers=_headers(), timeout=5)
         node_status.hub_answered(r.status_code)
@@ -551,11 +553,33 @@ def _scaled(seconds):
     return max(seconds * _interval_scale(), min(seconds, 5.0))
 
 
+_OBJECT_AT = re.compile(r'<[\w.]+ object at 0x[0-9a-f]+>:? ?')
+# Errors about the outside world (network, files, a command that failed): the message says it all, no traceback needed.
+_OUTSIDE_ERRORS = (OSError, RuntimeError, subprocess.SubprocessError)      # requests' errors are OSErrors
+
+
 class BaseAgent(threading.Thread):
     name_id = 'BaseAgent'
     role = 'scanner'
     description = 'Base agent'
     interval = 60
+
+    # An agent that cannot do its job must not look healthy (2026-12-22). Every scan that failed used to be one log line
+    # while the dashboard went on showing the agent as active. Now the reason is sent with each heartbeat (the agent's
+    # card and `ssai-status` show it), and after FAILING_AFTER bad scans in a row the status is 'failing', not 'active'.
+    FAILING_AFTER = 3
+    # Also report in while waiting between scans: the hub calls an agent offline after 15 quiet minutes, so the ones
+    # that scan every 30 minutes or 6 hours used to be shown as offline most of the time although they were fine.
+    HEARTBEAT_EVERY = 300
+    SETUP_RETRY = 60           # seconds before setup() is tried again after it failed
+    _errors = 0                # bad scans in a row
+    _last_error = ''           # what went wrong in the last scan ('' when it was fine)
+    _scan_error = ''           # set by _problem()/_cannot_see() during the current scan
+    _scan_bad = False
+    _logged_error = ('', 0.0)  # the last error written to the log, and when
+    _scans = _found = 0
+    _last_scan = None
+    _set_up = True
 
     def __init__(self):
         super().__init__(daemon=True, name=self.name_id)
@@ -583,22 +607,85 @@ class BaseAgent(threading.Thread):
             self._found += 1
         return outcome
 
+    # ── problems ──
+
+    @property
+    def failing(self):
+        return not self._set_up or self._errors >= self.FAILING_AFTER
+
+    def _problem(self, what, exc):
+        """A step of this scan failed. Marks the scan as bad, so the agent's card shows the reason, and logs it: at once when
+        the error is new, then hourly while it repeats. An error that is not about the outside world (a bug) is logged with
+        its traceback. The scan may carry on with other steps."""
+        text = redact.redact(f'{what}: {type(exc).__name__}: {exc}')
+        text = _OBJECT_AT.sub('', text)                      # "<... object at 0x7f..>" made every repeat look new
+        text = mask_private_ip(' '.join(text.split()))[:300]
+        self._scan_bad, self._scan_error = True, text
+        now = time.monotonic()
+        if text != self._logged_error[0] or now - self._logged_error[1] >= 3600:
+            self._logged_error = (text, now)
+            self.log.error(text, exc_info=None if isinstance(exc, _OUTSIDE_ERRORS) else exc)
+
+    def _cannot_see(self, reason):
+        """There is nothing here for this agent to watch (a missing or unreadable log). Not a crash, but a person must know
+        the agent sees nothing: logged once and shown on its card, while the status stays 'active'."""
+        if reason != self._last_error:
+            self.log.warning(reason)
+        self._scan_error = reason[:300]
+
+    def _beat(self, **extra):
+        heartbeat(self.name_id, status='failing' if self.failing else 'active', scan_count=self._scans,
+                  threat_count=self._found, last_scan=self._last_scan, last_error=self._last_error, **extra)
+
+    def _pause(self, seconds):
+        """Wait until the next scan, reporting in every HEARTBEAT_EVERY seconds. Returns early when stop() is called."""
+        until = time.monotonic() + seconds
+        while not self._stop_evt.is_set():
+            left = until - time.monotonic()
+            if left <= 0:
+                return
+            if self._stop_evt.wait(min(left, self.HEARTBEAT_EVERY)):
+                return
+            if until - time.monotonic() > 1:
+                self._beat()
+
+    def _scan_once(self):
+        """One scan, with its outcome recorded in _errors and _last_error. Never raises."""
+        self._scan_bad, self._scan_error = False, ''
+        try:
+            self.scan()
+            self._scans += 1
+        except Exception as e:                       # noqa: BLE001 -- one bad scan must not end the agent
+            self._problem('scan failed', e)
+        was_failing = self.failing
+        self._errors = self._errors + 1 if self._scan_bad else 0
+        told = self._last_error
+        self._last_error = self._scan_error
+        if was_failing and not self.failing:
+            self.log.info('working again')
+        if self._last_error != told or self.failing != was_failing:
+            self._beat()                             # tell the hub now, not at the next scan (which can be hours away)
+
     def run(self):
-        """Thread entry point: register with the hub, run setup() once, then loop (heartbeat, scan(), wait) until
-        stop() is called. An error in one scan is logged and the loop carries on."""
+        """Thread entry point: register with the hub, run setup() until it succeeds, then loop (heartbeat, scan(), wait)
+        until stop() is called. An error in one scan is recorded and the loop carries on."""
         register(self.name_id, self.role, self.description)
         self.log.info(f'Started — interval {self.interval}s')
-        self.setup()
-        while not self._stop_evt.is_set():
+        self._set_up = False
+        while not self._stop_evt.is_set() and not self._set_up:
             try:
-                self._last_scan = datetime.now(timezone.utc).isoformat()
-                heartbeat(self.name_id, scan_count=self._scans, threat_count=self._found,
-                          last_scan=self._last_scan)
-                self.scan()
-                self._scans += 1
-            except Exception as e:
-                self.log.error(f'Scan error: {e}')
-            self._stop_evt.wait(_scaled(self.interval))
+                self.setup()
+                self._set_up, self._last_error = True, ''
+            except Exception as e:                   # noqa: BLE001 -- it used to end the thread with nothing in agents.log
+                self._problem('could not start', e)
+                self._last_error = self._scan_error
+                self._beat()
+                self._pause(_scaled(self.SETUP_RETRY))
+        while not self._stop_evt.is_set():
+            self._last_scan = datetime.now(timezone.utc).isoformat()
+            self._beat()
+            self._scan_once()
+            self._pause(_scaled(self.interval))
 
 
 # ── 1. Network Scanner ────────────────────────────────────────────────────────
@@ -645,6 +732,8 @@ class NetworkScanAgent(BaseAgent):
                 ['nmap', '-sV', '--open', '-T4', '-p', self.port_list(), SCAN_SUBNET],
                 capture_output=True, text=True, timeout=240
             )
+            if result.returncode != 0:               # used to read as "no open ports"
+                raise RuntimeError(f'nmap stopped with code {result.returncode}: {result.stderr.strip()[:200]}')
             lines = result.stdout
             current_host = None
             for line in lines.splitlines():
@@ -664,9 +753,9 @@ class NetworkScanAgent(BaseAgent):
                                 detected_by=self.name_id,
                             )
         except FileNotFoundError:
-            self.log.warning('nmap not found — skipping')
+            self._cannot_see('nmap is not installed, so the network is not scanned (sudo apt install nmap)')
         except Exception as e:
-            self.log.error(f'nmap error: {e}')
+            self._problem('network scan', e)
 
 
 # ── 2. Auth Log Agent ─────────────────────────────────────────────────────────
@@ -954,6 +1043,8 @@ class AuthLogAgent(BaseAgent):
         the first successful SSH login from each address and user."""
         log_path = '/var/log/auth.log'
         if not os.path.exists(log_path):
+            self._cannot_see(f'{log_path} does not exist, so logins and password guessing are NOT being watched here '
+                             '(Debian/Ubuntu: sudo apt install rsyslog)')
             return
         _rotated(self, log_path)
         try:
@@ -966,7 +1057,8 @@ class AuthLogAgent(BaseAgent):
             _save_offset(self, log_path)
             self._save_slow()
         except PermissionError:
-            self.log.warning('No permission to read auth.log — try running as root')
+            self._cannot_see(f'no permission to read {log_path}, so logins are NOT being watched here '
+                             '(the agent runner must run as root or be in the adm group)')
 
     def handle_line(self, line, now=None):
         """Act on one auth.log line: a failed login (per-address alarm at 5, 20 and 50 within 48 hours, plus the distributed
@@ -1038,6 +1130,8 @@ class SyslogAgent(BaseAgent):
         Firewall blocks are only reported when they are inbound (public source to private destination)."""
         log_path = '/var/log/syslog'
         if not os.path.exists(log_path):
+            self._cannot_see(f'{log_path} does not exist, so system messages are NOT being watched here '
+                             '(Debian/Ubuntu: sudo apt install rsyslog)')
             return
         _rotated(self, log_path)
         try:
@@ -1049,7 +1143,7 @@ class SyslogAgent(BaseAgent):
                 self.handle_line(line)
             _save_offset(self, log_path)
         except PermissionError:
-            self.log.warning('No permission to read syslog')
+            self._cannot_see(f'no permission to read {log_path} (the agent runner must run as root or be in the adm group)')
 
     def handle_line(self, line):
         """Report the first pattern in PATTERNS that matches one syslog line (firewall blocks only when inbound)."""
@@ -1245,7 +1339,7 @@ class PiHoleAgent(BaseAgent):
                             detected_by=self.name_id,
                         )
         except Exception as e:
-            _warn_api(f'pihole {self.PIHOLE}', e)
+            self._problem('Pi-hole', e)
 
 
 # ── 6. Process Monitor Agent ──────────────────────────────────────────────────
@@ -1426,7 +1520,7 @@ class ProcessMonitorAgent(BaseAgent):
             for gone in set(self._cpu) - alive:
                 del self._cpu[gone]
         except Exception as e:
-            self.log.error(f'Process monitor error: {e}')
+            self._problem('process check', e)
 
     def _report(self, pattern, pid, user, args):
         key = f'{pattern}:{pid}'
@@ -1528,7 +1622,7 @@ class SocketWatchAgent(BaseAgent):
                         detected_by=self.name_id,
                     )
         except Exception as e:
-            self.log.error(f'Connection monitor error: {e}')
+            self._problem('connection check', e)
 
     def _scan_listeners(self):
         """List listening TCP ports with `ss` and report one that is not in the allowed list only after it is still
@@ -1564,7 +1658,7 @@ class SocketWatchAgent(BaseAgent):
                 )
             self._pending = candidates - confirmed
         except Exception as e:
-            self.log.error(f'Port scan error: {e}')
+            self._problem('listening-port check', e)
 
     @classmethod
     def listeners(cls, ss_output, program_path=None, cmdline=None):
@@ -1932,7 +2026,7 @@ class SwarmConsensusAgent(BaseAgent):
                 self._judge_one(threat, existing_verdict)
             self._check_stale(waiting=judgeable)
         except Exception as e:
-            self.log.warning(f'SwarmConsensusAgent error: {e}')
+            self._problem('AI panel cycle', e)
         self._report_health()
 
     def _fetch_unjudged(self):
@@ -1946,8 +2040,9 @@ class SwarmConsensusAgent(BaseAgent):
         threats, seen_ids = [], set()
         for sev_q in ('high+', 'medium'):
             r = _api_get(f'{API}/threats/?needs_consensus=true&severity={sev_q}&limit={self.FETCH_LIMIT}', timeout=10)
-            if r.status_code != 200:
-                continue
+            if r.status_code != 200:              # was skipped without a word: the panel then judged nothing
+                _note_auth('reading findings for the AI panel', r)
+                raise RuntimeError(f'the hub answered HTTP {r.status_code} when asked for findings to judge')
             for t in r.json():                    # dedupe defensively -- the buckets are exclusive in
                 if t.get('id') not in seen_ids:    # production, but two independent fetches are still two
                     seen_ids.add(t.get('id'))       # chances for the same id to slip in twice
@@ -2091,7 +2186,7 @@ class SwarmConsensusAgent(BaseAgent):
     def _report_health(self):
         """Show each provider's live/dead state on the dashboard (last success, last error), not just in debug logs."""
         try:
-            heartbeat(self.name_id, provider_health=self.swarm.get_health())
+            self._beat(provider_health=self.swarm.get_health())
             st = self.recall.stats()
             if st['hits'] or st['misses']:
                 self.log.info(f"Recall: {st['hits']} reused / {st['misses']} asked the panel, {st['entries']} remembered")
@@ -2131,7 +2226,7 @@ class ConsensusVerifierAgent(BaseAgent):
         try:
             r = _api_get(f'{API}/threats/?limit=60', timeout=10)
             if r.status_code != 200:
-                return
+                raise RuntimeError(f'the hub answered HTTP {r.status_code} when asked for findings to verify')
             done = 0
             for t in r.json():
                 if done >= self.BATCH:
@@ -2153,9 +2248,9 @@ class ConsensusVerifierAgent(BaseAgent):
                               f'({"saved" if put.status_code == 200 else "not saved"})')
                 done += 1
         except Exception as e:
-            self.log.warning(f'ConsensusVerifierAgent error: {e}')
+            self._problem('verifier cycle', e)
         try:
-            heartbeat(self.name_id, provider_health=self.swarm.get_health())
+            self._beat(provider_health=self.swarm.get_health())
         except Exception:
             # same: a failed heartbeat must not break the verifier
             pass
@@ -2595,7 +2690,7 @@ class HostHealthAgent(BaseAgent):
             try:
                 check()
             except Exception as e:
-                self.log.error(f'{label} check error: {e}')
+                self._problem(f'{label} check', e)
 
     def _check_files(self):
         """Compare each watched file's current fingerprint with its baseline and report files that were deleted,
@@ -2840,7 +2935,7 @@ class HostHealthAgent(BaseAgent):
             # A container or a non-systemd machine has no services to watch: say so once instead of failing every minute.
             if not self._told_no_systemd:
                 self._told_no_systemd = True
-                self.log.info('ServiceWatchAgent: no systemctl here (container or non-systemd system), so there are no services to watch')
+                self.log.info('no systemctl here (container or non-systemd system), so there are no services to watch')
             return
         for svc in self.WATCHED:
             try:
@@ -2881,7 +2976,7 @@ class HostHealthAgent(BaseAgent):
                             detected_by=self.name_id,
                         )
         except Exception as e:
-            self.log.error(f'Disk check error: {e}')
+            self._problem('disk check', e)
 
 
 # ── 16. Red-team agent ────────────────────────────────────────────────────────
@@ -2982,7 +3077,13 @@ def _sync_agents(by_name, running, log):
     return to_start, to_stop
 
 
-def _runner_tick(alive, total):
+def _failing_agents(running):
+    """[{name, error, failing}] for every running agent that has something wrong to report, for the status file."""
+    return [{'name': n, 'error': a._last_error, 'failing': a.failing} for n, a in sorted(running.items())
+            if a.failing or a._last_error]
+
+
+def _runner_tick(alive, total, problems=()):
     """Every 30 seconds: send any findings still waiting for the hub (on a timer, not only after the next new finding
     gets through), then write this machine's status for `ssai-status`. Never raises: the loop must keep going."""
     box = outbox.box()
@@ -2994,7 +3095,7 @@ def _runner_tick(alive, total):
     try:
         node_status.write(role=ROLE, node_id=NODE_ID, hub=API[:-4] if API.endswith('/api') else API,
                           agents_alive=alive, agents_total=total, waiting=box.count(), dropped=box.dropped(),
-                          version=_my_version())
+                          version=_my_version(), agent_problems=list(problems))
     except Exception as e:                       # noqa: BLE001
         _warn_api('status file', e)
 
@@ -3016,7 +3117,7 @@ if __name__ == '__main__':
             _note_disabled(AgentClass, log)
 
     _env_file_changed()  # baseline mtime — startup already read .env once via EnvironmentFile
-    _runner_tick(sum(1 for t in running.values() if t.is_alive()), len(running))   # status file + waiting findings now
+    _runner_tick(sum(1 for t in running.values() if t.is_alive()), len(running), _failing_agents(running))   # status file + waiting findings now
 
     # Finding the hub again after its address changes (2026-12-09): the hub announces itself, a node looks for it.
     hub_watch = None
@@ -3038,7 +3139,7 @@ if __name__ == '__main__':
             _sync_agents(by_name, running, log)          # live on/off from the menu, no restart needed
             alive = sum(1 for t in running.values() if t.is_alive())
             log.info(f'Heartbeat: {alive}/{len(running)} agents alive')
-            _runner_tick(alive, len(running))
+            _runner_tick(alive, len(running), _failing_agents(running))
             if hub_watch is not None:
                 try:
                     hub_watch.tick()

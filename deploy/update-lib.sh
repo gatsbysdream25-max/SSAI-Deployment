@@ -8,7 +8,7 @@ log()  { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 die()  { log "ERROR: $*" >&2; exit 1; }
 
 # is_unit NAME: is NAME installed as a systemd service?
-is_unit() { command -v systemctl >/dev/null && systemctl list-unit-files "$1.service" 2>/dev/null | grep -q "^$1.service"; }
+is_unit() { command -v systemctl >/dev/null && grep -q "^$1.service" <<< "$(systemctl list-unit-files "$1.service" 2>/dev/null)"; }
 
 # sc ARGS: run systemctl (directly as root, otherwise through the scoped sudo rule install.sh set up).
 sc()      { if [ "$(id -u)" = 0 ]; then systemctl "$@"; else sudo -n systemctl "$@"; fi; }

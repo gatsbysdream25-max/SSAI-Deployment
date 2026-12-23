@@ -396,19 +396,8 @@ def get_ai_swarm():
     # FIX (2026-08-20): a dead/stale node with ai_count > 0 used to inflate
     # this panel forever — same bug family as the NODE_ID fix, different
     # code path. Only count nodes actually marked active.
-    nodes = Node.query.filter(Node.ai_count > 0, Node.status == 'active').all()
-    total_ai = sum(n.ai_count for n in nodes)
-    models_agg = {}
-    for n in nodes:
-        try:
-            caps = _json.loads(n.ai_capabilities or '[]')
-            for c in caps:
-                key = c.get('provider','?') + '/' + c.get('model','')
-                models_agg[key] = models_agg.get(key, 0) + 1
-        except Exception:
-            # a machine that reported unreadable model data simply adds nothing to the count
-            pass
-    return jsonify({'total_ai_count': total_ai, 'nodes_with_ai': len(nodes), 'models': models_agg})
+    models_agg, nodes_with_ai, total_ai = _snapshot_models()
+    return jsonify({'total_ai_count': total_ai, 'nodes_with_ai': nodes_with_ai, 'models': models_agg})
 
 @app.route('/api/github_stats', methods=['GET'])
 def github_stats():
@@ -583,6 +572,9 @@ _NEW_COLUMNS = {           # table -> [(column, SQL type, index name or None)] a
     'node': [('token_hash', 'VARCHAR(64)', 'ix_node_token_hash'), ('token_hint', 'VARCHAR(12)', None),
              ('enrolled_at', 'TIMESTAMP', None), ('revoked_at', 'TIMESTAMP', None),
              ('agent_version', 'VARCHAR(40)', None)],
+    'agent': [('scans_count', 'INTEGER DEFAULT 0', None), ('threats_found', 'INTEGER DEFAULT 0', None),
+              ('last_scan', 'TIMESTAMP', None), ('provider_health', 'TEXT', None),     # were two hand-run migrate_*.py scripts
+              ('last_error', 'VARCHAR(300)', None)],
 }
 
 
@@ -902,7 +894,8 @@ def _snapshot_counts():
 
 
 def _snapshot_models():
-    """Which AI models the active machines report, as ({"provider/model": number of machines}, machines with AI)."""
+    """Which AI models the active machines report, as ({"provider/model": number of machines}, machines with AI,
+    models in total)."""
     import json as _json2
     # Same shape as /api/ai_swarm. FIX (2026-08-20): filter to active nodes, same reason as get_ai_swarm() above.
     ai_nodes = Node.query.filter(Node.ai_count > 0, Node.status == 'active').all()
@@ -915,7 +908,7 @@ def _snapshot_models():
         except Exception:
             # a machine that reported unreadable model data simply adds nothing to the count
             pass
-    return models_agg, len(ai_nodes)
+    return models_agg, len(ai_nodes), sum(n.ai_count for n in ai_nodes)
 
 
 _GH_RECENT = {'at': 0.0, 'rows': []}
@@ -1051,7 +1044,7 @@ def dashboard_snapshot():
     """Everything the dashboard shows, in one reply (polled every few seconds, so the work is a handful of aggregates)."""
     counts = _snapshot_counts()
     sev_counts = counts['sev_counts']
-    models_agg, nodes_with_ai = _snapshot_models()
+    models_agg, nodes_with_ai, _ = _snapshot_models()
     last_push, total_committed, pending = _snapshot_github(counts['total_threats'])
 
     # 2026-09-30: the 300 threats were ~90% of every 5 s poll and rarely change between polls. The page sends back

@@ -184,11 +184,6 @@ def _variants(text: str) -> List[str]:
     return [v for i, v in enumerate(out) if v and v not in out[:i]]
 
 
-def _rules_in(text: str) -> List[str]:
-    """Rule names matching `text`, each once (several languages share a name)."""
-    return list(dict.fromkeys(name for name, rx in _COMPILED if rx.search(text)))
-
-
 def scan(text: str) -> List[str]:
     """Names of the injection patterns found in `text` (empty list: nothing suspicious). Never raises.
 

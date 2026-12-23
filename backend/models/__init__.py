@@ -142,6 +142,7 @@ class Agent(db.Model):
     # AiSwarmAnalyzer.get_health(), JSON-encoded — SwarmConsensusAgent is the
     # only writer today, but this isn't agent-specific by design.
     provider_health = db.Column(db.Text, nullable=True)
+    last_error      = db.Column(db.String(300), nullable=True)     # why its last scan went wrong, None when it was fine
 
     # An agent that has not checked in for this long is shown as offline, whatever status it last stored. Agents report every
     # 30 seconds or so, and a machine that was removed or switched off never sends a final "I am stopping" message.
@@ -170,9 +171,9 @@ class Agent(db.Model):
         return len(gone)
 
     def shown_status(self):
-        """The stored status, except that a silent 'active' agent is reported as 'offline'."""
+        """The stored status, except that a silent agent is reported as 'offline'."""
         seen = self.last_seen
-        if self.status == 'active' and seen is not None:
+        if self.status in ('active', 'failing') and seen is not None:
             seen = seen.replace(tzinfo=None) if seen.tzinfo is None else seen.astimezone(timezone.utc).replace(tzinfo=None)
             if seen < self._fresh_cutoff():
                 return 'offline'
@@ -201,6 +202,7 @@ class Agent(db.Model):
             'threat_count':    self.threats_found or 0,
             'last_scan':       _utc_iso(self.last_scan),
             'provider_health': health,
+            'last_error':      self.last_error,
         }
 
 
@@ -280,24 +282,6 @@ class EnrollmentCode(db.Model):
     used_at    = db.Column(db.DateTime, nullable=True)
     used_by    = db.Column(db.String(200), nullable=True)
     created_by = db.Column(db.String(100), nullable=True)
-
-
-# FIX #8: GithubSync table to track committed threat count — replaces hardcoded zeros
-class GithubSync(db.Model):
-    id              = db.Column(db.Integer, primary_key=True)
-    threat_id       = db.Column(db.Integer, db.ForeignKey('threat.id'), nullable=False, index=True)
-    committed_at    = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
-    commit_sha      = db.Column(db.String(40), nullable=True)
-    repo            = db.Column(db.String(200), default='gatsbysdream25-max/SwarmSentinel')
-
-    def to_dict(self):
-        return {
-            'id':           self.id,
-            'threat_id':    self.threat_id,
-            'committed_at': _utc_iso(self.committed_at),
-            'commit_sha':   self.commit_sha,
-            'repo':         self.repo,
-        }
 
 
 class AutonomyGrant(db.Model):

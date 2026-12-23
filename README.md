@@ -138,7 +138,6 @@ Each node registers itself, reports threats it detects, and pulls the collective
 | `routes/threats.py` | Threat submission, retrieval, collective feed |
 | `routes/agents.py` | Agent registration and heartbeat |
 | `routes/status.py` | Platform status endpoint |
-| `agents/ai_analyzer.py` | Ollama llama3 integration for AI threat analysis |
 
 ### `client/browser-extension/`
 

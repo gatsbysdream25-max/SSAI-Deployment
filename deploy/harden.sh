@@ -80,11 +80,11 @@ healthy() {           # healthy <since-timestamp> <units...>
       local i alive=0
       for i in $(seq 1 "$WAIT_RUNNER"); do
         local out; out="$(journalctl -u ssai-agents --since "$since" --no-pager -o cat 2>/dev/null || true)"
-        if printf '%s\n' "$out" | grep -qE 'Traceback|Read-only file system|Operation not permitted|PermissionError'; then
+        if grep -qE 'Traceback|Read-only file system|Operation not permitted|PermissionError' <<< "$out"; then
           log "  the agent runner logged a sandbox-type error:"; printf '%s\n' "$out" | grep -E 'Traceback|Read-only file system|Operation not permitted|PermissionError' | head -3 | sed 's/^/    /'
           return 1
         fi
-        if printf '%s\n' "$out" | grep -qE 'Heartbeat: ([0-9]+)/\1 agents alive'; then alive=1; break; fi
+        if grep -qE 'Heartbeat: ([0-9]+)/\1 agents alive' <<< "$out"; then alive=1; break; fi
         sleep 1
       done
       [ "$alive" = 1 ] || { log "  the agent runner did not report all agents alive within ${WAIT_RUNNER}s"; return 1; }

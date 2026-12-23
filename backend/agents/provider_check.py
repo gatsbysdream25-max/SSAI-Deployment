@@ -22,7 +22,6 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-import requests
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if __name__ == "__main__":

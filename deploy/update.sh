@@ -52,8 +52,7 @@ if [ "$OLD" = "$NEW" ]; then log "already up to date ($(git rev-parse --short HE
 LEDGER_ONLY=0
 if ! git merge-base --is-ancestor "$OLD" "$NEW"; then
   local_changes="$(git diff --name-only "$(git merge-base "$OLD" "$NEW")" "$OLD")"
-  if [ -n "$local_changes" ] && ! printf '%s
-' "$local_changes" | grep -qv '^threats/'; then
+  if [ -n "$local_changes" ] && ! grep -qv '^threats/' <<< "$local_changes"; then
     LEDGER_ONLY=1
     log "local history differs only by ledger commits (threats/); they will be kept on top of the update"
   else

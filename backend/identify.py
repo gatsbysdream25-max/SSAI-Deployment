@@ -66,7 +66,7 @@ def extract_host(raw):
         except ValueError:
             return None
     else:
-        host = re.split(r'[/?#]', s, 1)[0]
+        host = re.split(r'[/?#]', s, maxsplit=1)[0]
         if host.startswith('['):                   # [IPv6] or [IPv6]:port ("[2001:db8::1]:443" used to come out unidentifiable)
             host = host[1:].split(']', 1)[0] if ']' in host else ''
         elif host.count(':') == 1:

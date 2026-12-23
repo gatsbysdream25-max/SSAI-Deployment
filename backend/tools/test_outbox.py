@@ -178,7 +178,7 @@ class ScannerPorts(unittest.TestCase):
         out = ('Nmap scan report for 192.168.1.20\n'
                '22/tcp   open  ssh     OpenSSH\n'
                '3389/tcp open  ms-wbt-server\n')
-        with mock.patch.object(AR.subprocess, 'run', return_value=mock.Mock(stdout=out)) as run, \
+        with mock.patch.object(AR.subprocess, 'run', return_value=mock.Mock(stdout=out, returncode=0)) as run, \
                 mock.patch.object(a, '_submit', lambda **k: sent.append(k)):
             a.scan()
         args = run.call_args.args[0]

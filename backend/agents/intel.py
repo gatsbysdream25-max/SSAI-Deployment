@@ -13,7 +13,6 @@ import ipaddress
 import json
 import os
 import re
-import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -278,22 +277,12 @@ class IntelStore:
             return {'entries': len(self._data), 'by_kind': kinds, 'updated': self.updated}
 
     def save(self, path):
-        """Write the store atomically (owner-only) so a crash never leaves a half-written cache."""
+        """Write the store atomically so a crash never leaves a half-written cache."""
         with self._lock:
             payload = {'version': 1, 'updated': self.updated,
                        'entries': [[k, v, e] for (k, v), e in self._data.items()]}
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or '.', prefix='.intel-')
-        try:
-            with os.fdopen(fd, 'w') as f:
-                json.dump(payload, f, separators=(',', ':'))
-            os.chmod(tmp, 0o644)          # public feed data; the web app reads it to show listings in Identify
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        import atomic_file
+        atomic_file.write_json(path, payload, mode=0o644, separators=(',', ':'))   # public feed data; the web app reads it for Identify
 
     def load(self, path):
         """Restore a saved store; a missing or corrupt file just means an empty store. Returns entries loaded."""

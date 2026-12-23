@@ -75,6 +75,15 @@ try:
     print(1 if (datetime.now(timezone.utc) - t).total_seconds() > 180 else 0)
 except Exception:
     print(1)' "$updated" 2>/dev/null || echo 1)"
+  # An agent can be running and still see nothing (a missing log, a tool that fails): name each one and the reason.
+  while IFS=$'\t' read -r kind name why; do
+    [ -n "$name" ] || continue
+    if [ "$kind" = failing ]; then problem "$name keeps failing: $why   (details: journalctl -u ssai-agents -n 100)"
+    else printf '   %-16s %s\n' "$name" "$(yellow "$why")"; fi
+  done < <("$PY" -c 'import json, sys
+clean = lambda v: " ".join(str(v or "").split())
+for p in json.load(open(sys.argv[1])).get("agent_problems") or []:
+    print("failing" if p.get("failing") else "note", clean(p.get("name")), clean(p.get("error")), sep="\t")' "$STATUS" 2>/dev/null || true)
   [ "$stale" = 0 ] || problem "the agent runner has not updated its status for over 3 minutes: sudo systemctl restart ssai-agents"
 else
   printf '   %-16s %s\n' "agents" "$(yellow "no status yet (the agent runner writes it within 30 s of starting)")"

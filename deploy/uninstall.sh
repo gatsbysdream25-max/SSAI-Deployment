@@ -8,7 +8,7 @@ PURGE=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 for u in ssai-retention.timer ssai-retention.service ssai-update.timer ssai-update.service ssai-agents.service swarmsentinel.service; do
-  if systemctl list-unit-files "$u" 2>/dev/null | grep -q "^$u"; then
+  if grep -q "^$u" <<< "$(systemctl list-unit-files "$u" 2>/dev/null)"; then
     systemctl disable --now "$u" 2>/dev/null || true
     rm -f "/etc/systemd/system/$u"
     echo "removed $u"

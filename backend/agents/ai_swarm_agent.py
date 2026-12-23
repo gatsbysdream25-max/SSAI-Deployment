@@ -1016,18 +1016,6 @@ class AiSwarmAnalyzer:
         resting = provider_rest.all_resting()
         return sum(1 for p in self._providers if provider_enabled(p.name) and p.name not in reserved and p.name not in resting)
 
-    def get_capabilities(self) -> List[dict]:
-        """What each loaded provider can do (name, model, local or cloud) plus its specialty and icon from the registry,
-        for the dashboard's AI card."""
-        caps = []
-        for p in self._providers:
-            c = p.capabilities()
-            reg = _REGISTRY_BY_ID.get(p.name, {})
-            c["specialty"] = reg.get("specialty", "General Analysis")
-            c["icon"]      = reg.get("icon", "🤖")
-            caps.append(c)
-        return caps
-
     @staticmethod
     def get_provider_registry() -> List[dict]:
         """Return full registry for the setup wizard."""

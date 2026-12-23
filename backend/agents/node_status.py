@@ -6,6 +6,7 @@ summary to instance/node_status.json:
 
     role, node_id, hub          who this machine is and where it reports
     agents_alive, agents_total  how many of its agents are running
+    agent_problems              agents that run but cannot do their job, and why: [{name, error, failing}]
     hub_ok_at                   the last time the hub answered (any answer: it was reachable)
     hub_error, hub_error_at     the last time it could not be reached, and why
     waiting, dropped            findings in the outbox, and how many were lost because it filled up
@@ -67,10 +68,11 @@ def contact() -> dict:
 
 
 def write(role: str, node_id: str, hub: str, agents_alive: int, agents_total: int, waiting: int, dropped: int,
-          version: str, target: Optional[str] = None) -> bool:
+          version: str, target: Optional[str] = None, agent_problems: Optional[list] = None) -> bool:
     """Write the summary atomically. Returns False (never raises) when it cannot be written."""
     body = {"role": role, "node_id": node_id, "hub": hub, "agents_alive": agents_alive, "agents_total": agents_total,
-            "waiting": waiting, "dropped": dropped, "version": version, "updated_at": _now(), **contact()}
+            "waiting": waiting, "dropped": dropped, "version": version,
+            "agent_problems": agent_problems or [], "updated_at": _now(), **contact()}
     try:
         import atomic_file                       # backend/atomic_file.py: its own temporary name per write
         atomic_file.write_json(target or path(), body, mode=0o644, indent=1)
