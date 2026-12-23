@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, Response, jsonify, request
 
+import attack_map
 from auth import is_admin
 from request_helpers import bounded as _bounded     # also used by routes/taxii.py as export._bounded
 
@@ -82,6 +83,7 @@ def _record(t) -> dict:
         "detected_by": t.detected_by or "",
         "node": t.node_id or "",
         "description": t.description or "",
+        "attack": [x["id"] for x in attack_map.techniques(t.type, t.url)],
         "ai_analyzed": bool(t.ai_analyzed),
         "ai_verdict": verdict or None,
     }
@@ -242,8 +244,9 @@ def to_stix_indicator(r: dict):
     }
     if r["status"] == "dismissed":
         ind["revoked"] = True
-    techniques = v.get("mitre") or []
-    if isinstance(techniques, list):
+    voted = v.get("mitre") or []
+    if isinstance(voted, list):
+        techniques = dict.fromkeys([*r.get("attack", []), *map(str, voted)])       # the fixed table first, then the AI panel's; no repeats
         refs = [{"source_name": "mitre-attack", "external_id": str(x)[:20]} for x in techniques
                 if re.match(r"^T\d{4}(\.\d{3})?$", str(x))]
         ind["external_references"] += refs

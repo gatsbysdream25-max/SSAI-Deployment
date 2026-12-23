@@ -1408,6 +1408,17 @@ const HOME_COPY = {
                            desc: 'A protected file was modified. Worth confirming this was you or your normal update process.' },
   'suspicious-process':  { icon: '❓', lvl: 'attention', title: 'An unrecognized program is running',
                            desc: "Software is running that doesn't match anything expected on this machine." },
+  // no lvl: how serious these are differs per finding, so the severity decides and the finding's own words are shown
+  'weak-setting':        { icon: '🔧', title: 'A setting on one of your machines is weak' },
+  'missing-patches':     { icon: '🩹', title: 'Security updates are waiting' },
+  'decoy-touched':       { icon: '🪤', title: 'Something touched a decoy' },
+  'ids-alert':           { icon: '🛰️', title: 'The network intrusion detector raised an alert' },
+  'intel-match':         { icon: '🚫', title: 'Contact with an address on a threat list' },
+  'malware-detected':    { icon: '🦠', title: 'Antivirus found malware' },
+  'new-account':         { icon: '👤', title: 'A new user account appeared' },
+  'admin-change':        { icon: '👤', title: 'Someone was given administrator rights' },
+  'log-cleared':         { icon: '🧹', title: 'A security log was cleared' },
+  'redteam-probe-failed': { icon: '🥊', title: "SwarmSentinel failed one of its own safety tests" },
   'c2-beacon':           { icon: '📶', lvl: 'attention', title: "Signs of a device 'phoning home'",
                            desc: 'Traffic pattern matches malware checking in with a remote controller. Worth a close look.' },
 };
@@ -1415,10 +1426,10 @@ const HOME_LVL_RANK = { attention: 0, review: 1, fyi: 2 };
 
 function homeCopyFor(t) {
   const known = HOME_COPY[t.category];
-  if (known) return known;
   // Unmapped category — fall back on severity so nothing silently
   // disappears from Home view just because it's a new threat type.
   const bySev = { CRITICAL: 'attention', HIGH: 'attention', MEDIUM: 'review' }[t.severity_label] || 'fyi';
+  if (known) return known.lvl ? known : { ...known, lvl: bySev, desc: t.description || '' };
   // email-quarantine spans everything from routine spam to confirmed phish, so
   // unlike the fixed-lvl HOME_COPY entries above, this one keeps the severity-
   // driven lvl (a critical phish surfaces under "Needs attention", routine

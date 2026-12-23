@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 
 import getpass
 
+import findings
 import ssai_config
 from agents import redact
 
@@ -315,6 +316,8 @@ def update_ledger(ledger, raw_threats):
     new_count = 0
     repeat_count = 0
     for raw in raw_threats:
+        if raw.get('type') in findings.NEVER_PUBLISHED:
+            continue
         rec = _sanitize(raw)
         tid = threat_id(rec)
         ts = rec.get('timestamp') or datetime.now(timezone.utc).isoformat()

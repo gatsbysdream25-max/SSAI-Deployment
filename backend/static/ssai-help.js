@@ -244,6 +244,46 @@
       ]
     }
   };
+  HELP['weak-setting'] = {
+    title: 'A weak setting on this machine',
+    summary: 'Nothing has been attacked. This setting would make an attack easier, and the finding says how to change it.',
+    start: 'Read "To fix" in the finding. Before turning off SSH passwords, make sure you can log in with a key.',
+    causes: [
+      C('It has been like this since the machine was installed', 'Nobody remembers changing it.', 'Run the command in the finding, then mark it resolved.', ['sudo sshd -T | grep -iE "permitroot|passwordauth|permitempty"', 'sudo ufw status']),
+      C('Someone weakened it', 'It used to be stricter, or an account appeared that nobody added.', 'Undo it, and find out who did it.', ['sudo grep "sudo:" /var/log/auth.log | tail -20', 'last -n 20']),
+      C('You need it this way', 'You know why, and something else protects the machine.', 'Dismiss it; it stays quiet.', [])
+    ]
+  };
+  HELP['missing-patches'] = {
+    title: 'Security updates are waiting',
+    summary: 'Fixes for known holes are published but not installed here. Known holes are what automated attacks try first.',
+    start: 'Install the updates, then restart if asked.',
+    causes: [
+      C('Automatic updates are off', 'unattended-upgrades is not installed.', 'Turn them on.', ['sudo apt update && sudo apt upgrade', 'sudo apt install unattended-upgrades']),
+      C('Updates run but fail', 'The machine is offline, the disk is full, or a package source is broken.', 'Read the error that apt prints.', ['sudo apt update', 'df -h /', 'tail -30 /var/log/unattended-upgrades/unattended-upgrades.log']),
+      C('It is waiting for a restart', 'The finding says so.', 'Restart when it suits you.', ['cat /var/run/reboot-required.pkgs'])
+    ]
+  };
+  HELP['decoy-touched'] = {
+    title: 'Something connected to a decoy port',
+    summary: 'The port leads nowhere and nothing should use it, so whoever connected was looking around.',
+    start: 'Find out which device the address belongs to (Identify).',
+    causes: [
+      C('You or a tool of yours scanned the network', 'The address is your own PC, or a machine running nmap, OpenVAS or Kali, at a time you were scanning.', 'Nothing to do.', []),
+      C('A device on your network is infected or in someone else\'s hands', 'The address is a PC, camera or gadget that has no reason to scan.', 'Take it off the network, then examine it.', ['sudo grep "{ip}" /var/log/auth.log | tail -20', 'ss -tn | grep "{ip}"']),
+      C('The internet can reach this machine', 'The address is a public one.', 'Close the port forwarding on the router unless you meant it.', [])
+    ]
+  };
+  HELP['ids-alert'] = {
+    title: 'Suricata raised an alert',
+    summary: 'Traffic matched a known attack signature. Signatures also match harmless traffic now and then.',
+    start: 'Look at which device was involved and whether the alert repeats.',
+    causes: [
+      C('A scan or attack from the internet', 'The outside address is unknown to you and started the connection.', 'Block it if it keeps coming; make sure what it aimed at is up to date.', ['sudo grep "{ip}" /var/log/suricata/fast.log | tail -20']),
+      C('A device of yours is infected', 'Your own device started the connection, to an address you do not know.', 'Take the device off the network and scan it.', ['sudo grep "{ip}" /var/log/suricata/fast.log | tail -20']),
+      C('A false alarm', 'The same alert appears every time you use a certain app.', 'Dismiss it, or switch the signature off in Suricata (/etc/suricata/disable.conf).', [])
+    ]
+  };
   HELP['malware-url'] = HELP['malicious-domain'];
   HELP['remote-login'] = HELP['ssh-login'];
   HELP['suspicious-script'] = HELP['suspicious-process'];
@@ -279,6 +319,8 @@
            + '<p><i>How to tell:</i> ' + esc(c.tell) + '</p><p><i>How to fix:</i> ' + esc(c.fix) + '</p>'
            + c.cmds.map(function (x) { return '<pre class="help-cmd">' + esc(x) + '</pre>'; }).join('') + '</div>';
     });
+    var attack = (t && Array.isArray(t.attack) ? t.attack : []).map(function (a) { return a.id + ' ' + a.name; }).join(', ');
+    if (attack) out += '<p class="idn-note">If it is an attack, MITRE ATT&amp;CK calls it: ' + esc(attack) + '</p>';
     return out + '<p class="idn-note">Commands are suggestions to run yourself; SwarmSentinel does not run them.</p>';
   }
 

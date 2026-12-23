@@ -50,6 +50,16 @@ def governance():
     })
 
 
+@status_bp.route('/coverage', methods=['GET'])
+def coverage():
+    """Admin-only: which defensive jobs are being done right now (by NIST CSF function), which are not and why, and the
+    MITRE ATT&CK techniques watched for. Built from what the agents last reported, not from what is installed."""
+    if not is_admin():
+        return jsonify({'error': 'Unauthorized'}), 401
+    import attack_map
+    return jsonify(attack_map.coverage([a.to_dict() for a in Agent.query.all()]))
+
+
 @status_bp.route('/capability', methods=['GET'])
 def capability_report():
     """Admin-only: what this machine can protect (level, what it can and cannot do, and how to improve it). Reads the

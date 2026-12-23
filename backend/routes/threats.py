@@ -94,6 +94,7 @@ def get_threats():
     if request.args.get('needs_consensus', '').lower() in ('true', '1', 'yes'):
         q = q.filter(or_(Threat.ai_analyzed == False, Threat.ai_verdict.is_(None),  # noqa: E712
                          ~Threat.ai_verdict.like('%"consensus"%')))
+        q = q.filter(or_(Threat.type.is_(None), Threat.type.notin_(findings.NO_VOTE_TYPES)))
 
     q = q.order_by(Threat.timestamp.desc())
     threats = q.offset(offset).limit(limit).all()

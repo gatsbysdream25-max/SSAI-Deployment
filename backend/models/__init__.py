@@ -2,6 +2,8 @@ from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import event as _sa_event
 from datetime import datetime, timedelta, timezone
 
+import attack_map
+
 db = SQLAlchemy()
 
 _SEVERITY_NORM = {
@@ -107,6 +109,7 @@ class Threat(db.Model):
             'fixed_at':       _utc_iso(self.fixed_at),
             'returns_after_fix': self.returns_after_fix or 0,
             'watching':       _watching(self),
+            'attack':         attack_map.techniques(self.type, self.url),     # MITRE ATT&CK: [{id, name}]
         }
 
 

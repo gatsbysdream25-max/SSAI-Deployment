@@ -46,6 +46,16 @@ CATALOG: Dict[str, dict] = {
     "HostHealthAgent":      {"tier": "core", "default_on": True,
                              "notes": "Critical systemd services stopping, full disks and changes to critical system files, in one pass. "
                                       "The service check is skipped on a machine without systemd."},
+    "HostPostureAgent":     {"tier": "core", "default_on": True,
+                             "notes": "Every 6 hours: weak SSH settings, accounts without a password, no firewall, missing security "
+                                      "updates. Only reads; each finding says how to fix it."},
+    "SuricataAgent":        {"tier": "core", "default_on": True,
+                             "notes": "Reads the alerts of a Suricata network intrusion detector on this machine. Starts by itself "
+                                      "once /var/log/suricata/eve.json exists (SSAI_SURICATA_EVE for another place)."},
+    "DecoyAgent":           {"tier": "optional", "default_on": False,
+                             "notes": "Opens decoy ports (1433, 2323, 5901, 6379; change with SSAI_DECOY_PORTS) that lead nowhere and "
+                                      "reports who connects: a sign that someone inside is looking around. Off by default because it "
+                                      "opens ports; the machine's firewall must let them in."},
     "IntelFeedAgent":       {"tier": "intel", "default_on": True,
                              "notes": "Loads free abuse.ch feeds (ThreatFox, Feodo Tracker: CC0, no key) into a local store; the connection and DNS "
                                       "agents raise a threat only when a device on your network touches a listed indicator."},
@@ -134,6 +144,19 @@ def _needs_program(program):
     return check
 
 
+def _needs_suricata():
+    try:
+        import ids_alerts
+    except ImportError:                       # the web app loads this module as agents.agent_catalog
+        from agents import ids_alerts
+    return "" if os.path.exists(ids_alerts.path()) else "Suricata is not installed here (no eve.json)"
+
+
+def _needs_a_real_host():
+    """Inside a container the settings, accounts and updates seen are the container's own, not the machine's."""
+    return "running in a container, which has no settings of its own to audit" if os.path.exists("/.dockerenv") else ""
+
+
 # What a machine must have for an agent to be worth running. An agent whose need is missing stays off and is not
 # offered as an option (an operator's explicit switch still wins). This is how one build runs on any network: a
 # laptop with no Pi-hole never starts the Pi-hole agent, and one that later gets PIHOLE_IP/PIHOLE_PASSWORD in .env
@@ -141,6 +164,8 @@ def _needs_program(program):
 REQUIRES = {
     "PiHoleAgent": _needs_env("PIHOLE_IP", "PIHOLE_PASSWORD"),
     "NetworkScanAgent": _needs_program("nmap"),
+    "SuricataAgent": _needs_suricata,
+    "HostPostureAgent": _needs_a_real_host,
 }
 
 

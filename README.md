@@ -95,9 +95,13 @@ Each node registers itself, reports threats it detects, and pulls the collective
 | Network threat scanning | **Active** | nmap + Pi-hole DNS logs + syslog anomaly detection |
 | AI threat analysis | **Active** | Ollama llama3 local LLM — zero cloud dependency |
 | Collective threat feed | **Active** | Cross-node shared intelligence database |
+| Hardening audit | **Active** | Weak SSH settings, accounts without a password, no firewall, missing security updates, each with its fix |
+| Decoy ports | Opt-in | Ports that lead nowhere: whoever connects is looking around your network |
+| Suricata alerts | **Active** where installed | Network intrusion alerts become findings, judged and explained like any other |
+| MITRE ATT&CK and NIST coverage | **Active** | Each finding's technique, and a live view of what is and is not covered ([details](docs/defence-coverage.md)) |
 | Credential threat detection | Planned | Password leak detection, credential stuffing alerts |
 | Screen reading analysis | Planned | Visual threat detection via screenshot AI analysis |
-| Windows native client | Planned | Tray app with real-time system-level protection |
+| Windows agent | **Active** | One-file agent that reports to a Linux hub ([details](docs/windows-agent.md)); a tray app is planned |
 
 ### Browser Extensions (Chrome + Firefox)
 

@@ -52,6 +52,9 @@ import lineage
 import redteam
 import outbox
 import node_status
+import posture
+import decoy
+import ids_alerts
 ssai_config.ensure_dirs()
 
 try:
@@ -599,6 +602,9 @@ class BaseAgent(threading.Thread):
     def scan(self):
         pass
 
+    def teardown(self):
+        """Release what setup() opened; called once when the agent stops."""
+
     def _submit(self, *args, **kwargs):
         """Wrapper around submit_threat that counts what this agent found. A quiet repeat of a finding the hub already
         has, or one a person already closed, is not counted again (the count used to grow by one every scan)."""
@@ -686,6 +692,10 @@ class BaseAgent(threading.Thread):
             self._beat()
             self._scan_once()
             self._pause(_scaled(self.interval))
+        try:
+            self.teardown()
+        except Exception as e:                       # noqa: BLE001
+            self._problem('could not stop cleanly', e)
 
 
 # ── 1. Network Scanner ────────────────────────────────────────────────────────
@@ -1632,7 +1642,7 @@ class SocketWatchAgent(BaseAgent):
             listeners = self.listeners(r.stdout)
             current = {p for p, info in listeners.items() if info['exposed'] or info['odd_owner']}
 
-            candidates = {p for p in current if p not in self.ALLOWED and p not in self._known}
+            candidates = {p for p in current if p not in self.ALLOWED and p not in self._known and p not in decoy.ACTIVE_PORTS}
 
             # FIX (2026-09-09): most "new" ports here are ephemeral one-shot binds
             # (a dev server or debug socket grabbing a random free port for a few
@@ -2508,7 +2518,8 @@ class HostHealthAgent(BaseAgent):
     WATCHED = WATCHED_SERVICES
 
     WATCH_PATHS = ['/etc/passwd', '/etc/group', '/etc/shadow', '/etc/sudoers', '/etc/ssh/sshd_config',
-                   os.path.join(ssai_config.BACKEND_DIR, 'app.py')]
+                   # the code's own folder: with DATA_DIR set (Docker), ssai_config.BACKEND_DIR is the data folder, with no app.py
+                   os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app.py')]
     HASH_MAX_BYTES = 32 * 1024 * 1024
     # Logs that can explain an account-file change (change_evidence.py); only their last LOG_TAIL_BYTES are read.
     EVIDENCE_LOGS = ('/var/log/auth.log', '/var/log/dpkg.log', '/var/log/apt/history.log')
@@ -3020,6 +3031,125 @@ class RedTeamAgent(BaseAgent):
                       + (f" -- FAILED: {', '.join(r['probe'] for r in failed)}" if failed else ''))
 
 
+# ── 17. Hardening audit (posture.py) ─────────────────────────────────────────
+class HostPostureAgent(BaseAgent):
+    """Looks for what would let an attack work: weak SSH settings, accounts without a password, no firewall, missing
+    security updates. Each finding carries the command that fixes it. Changes nothing."""
+    name_id = 'HostPostureAgent'
+    role = 'host_posture'
+    description = 'Checks this machine for weak settings and missing security updates, and says how to fix each'
+    interval = 6 * 3600
+
+    def _waiting_since(self, names):
+        """When the oldest of these waiting updates was first seen, remembered across restarts."""
+        st, now = state_store.store(), time.time()
+        saved = st.get(self.name_id, 'updates_seen') or {}
+        seen = {n: saved.get(n, now) for n in names}
+        if seen != saved:
+            st.put(self.name_id, 'updates_seen', seen)
+        return min(seen.values(), default=now)
+
+    def scan(self):
+        """Run every check; one that cannot look is named on the agent's card and does not stop the others."""
+        checks = (('SSH settings', posture.check_ssh), ('accounts', posture.check_accounts),
+                  ('file permissions', lambda: posture.check_permissions(ssai_config.ENV_PATH)),
+                  ('firewall', posture.check_firewall), ('updates', lambda: posture.check_updates(self._waiting_since)))
+        blind = []
+        for label, check in checks:
+            try:
+                issues = check()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                blind.append(f'{label} ({e})')
+                continue
+            for i in issues:
+                self._submit(url=f"posture://{i['key']}", threat_type=i['type'], severity=i['severity'],
+                             description=f"{i['text'][0].upper()}{i['text'][1:]}. To fix: {i['fix']}", detected_by=self.name_id)
+        if blind:
+            self._cannot_see('could not check: ' + '; '.join(blind))
+
+
+# ── 18. Decoy ports (decoy.py) ───────────────────────────────────────────────
+class DecoyAgent(BaseAgent):
+    """Opens a few ports nobody has a reason to touch and reports who does. Off by default: it opens ports."""
+    name_id = 'DecoyAgent'
+    role = 'decoy'
+    description = 'Decoy ports that lead nowhere: whoever connects is looking around your network'
+    interval = 30
+    COOLDOWN = 3600                        # one report per address an hour
+
+    def setup(self):
+        self._told = _BoundedDict(5000)
+        self._decoys = decoy.Decoys(decoy.parse_ports(os.environ.get('SSAI_DECOY_PORTS')))
+        self._decoys.start()
+        self.log.info(f'decoy ports open: {self._decoys.open or "none"}')
+
+    def teardown(self):
+        if getattr(self, '_decoys', None) is not None:
+            self._decoys.close()
+
+    def scan(self):
+        if not self._decoys.open:
+            why = '; '.join(f'{p}: {w}' for p, w in self._decoys.skipped)
+            self._cannot_see(f'no decoy port could be opened ({why}); choose others with SSAI_DECOY_PORTS')
+            return
+        now = time.time()
+        for ip, ports in self._decoys.take().items():
+            ip = normalise_ip(ip) or ip
+            if ip in ('127.0.0.1', '::1') or now - self._told.get(ip, 0) < self.COOLDOWN:
+                continue
+            self._told[ip] = now
+            inside = _is_private_ip(ip)      # the internet scans everything all day; a machine INSIDE doing it is the alarm
+            self._submit(url=ip, threat_type='decoy-touched', severity='high' if inside else 'low',
+                         description=(f'{ip} connected to decoy port(s) {", ".join(map(str, ports))}, which lead nowhere and no '
+                                      'program has a reason to use. ' + ('It is on your own network: it may be looking for a way '
+                                      'into other machines.' if inside else 'It is on the internet: most likely an automated '
+                                      'scan, which also means these ports are reachable from outside.')),
+                         detected_by=self.name_id)
+
+
+# ── 19. Suricata alerts (ids_alerts.py) ──────────────────────────────────────
+class SuricataAgent(BaseAgent):
+    """Reads the alert file of a Suricata running on this machine. Starts by itself where one is installed."""
+    name_id = 'SuricataAgent'
+    role = 'network_ids'
+    description = "Turns Suricata's network intrusion alerts into findings"
+    interval = 30
+    COOLDOWN = 3600                        # the same signature from the same address, once an hour
+    MAX_PER_SCAN = 50                      # a flood of alerts must not flood the hub
+
+    def setup(self):
+        self._told = _BoundedDict(10000)
+        self._path = ids_alerts.path()
+        _resume_offset(self, self._path)
+
+    def scan(self):
+        """Read the new lines of eve.json. A half-written last line is left for the next scan."""
+        if not os.path.exists(self._path):
+            self._cannot_see(f'{self._path} is gone: is Suricata still running? (systemctl status suricata)')
+            return
+        _rotated(self, self._path)
+        sent = 0
+        with open(self._path, 'rb') as f:
+            f.seek(self._last_pos)
+            for raw in f:
+                if not raw.endswith(b'\n') or sent >= self.MAX_PER_SCAN:
+                    break
+                self._last_pos += len(raw)
+                sent += self.handle_line(raw.decode('utf-8', 'replace'))
+        _save_offset(self, self._path)
+
+    def handle_line(self, line, now=None):
+        """Report one alert line; returns 1 when a finding was sent."""
+        hit = ids_alerts.parse(line, _is_private_ip)
+        now = time.time() if now is None else now
+        if hit is None or now - self._told.get((hit['sid'], hit['ip']), 0) < self.COOLDOWN:
+            return 0
+        self._told[(hit['sid'], hit['ip'])] = now
+        self._submit(url=hit['ip'], threat_type='ids-alert', severity=hit['severity'], description=hit['text'],
+                     detected_by=self.name_id)
+        return 1
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 AGENTS = [
     NetworkScanAgent,
@@ -3029,6 +3159,9 @@ AGENTS = [
     ProcessMonitorAgent,
     SocketWatchAgent,
     HostHealthAgent,
+    HostPostureAgent,
+    SuricataAgent,
+    DecoyAgent,
     LocalAnalyzerAgent,
     SwarmConsensusAgent,
     ConsensusVerifierAgent,

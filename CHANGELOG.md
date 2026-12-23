@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased: agents that say when they are blind, a hardening audit, decoys, Suricata, ATT&CK
+
+- **An agent that cannot do its job no longer looks healthy.** After three failed scans in a row it shows "failing" with the
+  reason, on its card and in `ssai-status`. A missing `auth.log` or `syslog`, a missing nmap or a failed command is said out
+  loud: before, the login watcher on a machine without rsyslog saw nothing and said nothing.
+- Agents that scan every 30 minutes or 6 hours were shown as offline between scans. They now report in every 5 minutes.
+- **Hardening audit** (`HostPostureAgent`, on by default), **decoy ports** (`DecoyAgent`, off by default), **Suricata alerts**
+  (`SuricataAgent`, starts where Suricata is installed), **MITRE ATT&CK** techniques on findings and exports, and a **Defence
+  coverage** card in Settings that counts only what is working. See `docs/defence-coverage.md`.
+- **The public ledger no longer receives findings about your own weak spots**: failed self-tests, and the new weak-setting,
+  missing-update and decoy findings. Entries already published stay until removed.
+- In Docker, the watch on SwarmSentinel's own `app.py` pointed at a file that does not exist.
+- The updater and the one-line installer could miss a path outside the folder in a large package; a wrong `--target` now
+  gives the real reason instead of "die: command not found".
+- "A background service stopped" no longer claims it was restarted.
+- Removed: `ai_analyzer.py`, the unused GithubSync table model, and two hand-run migration scripts (now automatic).
+
 ## 2026-12-09 (v0.1.13): a machine finds its own hub again after the hub's address changes
 
 Lab test, 2026-12-09: the lab's DHCP gave the hub VM a new address, and its node kept calling the old one with no way back

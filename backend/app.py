@@ -403,30 +403,11 @@ def get_ai_swarm():
 def github_stats():
     """How many threats the GitHub ledger reporter has already committed and how many are still waiting, read from its
     saved state file."""
-    import json as _json
-    state_file = ssai_config.GITHUB_STATE_PATH
-    last_push = None
-    last_id = 0
-    baseline = 0
-    if os.path.exists(state_file):
-        try:
-            with open(state_file) as f:
-                state = _json.load(f)
-            last_push = state.get('last_push')
-            last_id = state.get('last_id', 0)
-            baseline = state.get('committed_baseline', 0)
-        except (OSError, ValueError):
-            pass
-    state = {}
-    try:
-        with open(state_file) as f:
-            state = _json.load(f)
-    except (OSError, ValueError):
-        pass
-    total_committed, pending, repeats = _github_counts(state, last_id, baseline)
+    state = _github_state()
+    total_committed, pending, repeats = _github_counts(state)
     return jsonify({'enabled': True, 'repo': 'gatsbysdream25-max/SwarmSentinel',
                     'total_committed': total_committed, 'pending': pending, 'repeats_waiting': repeats,
-                    'last_commit': last_push, 'last_check': state.get('last_check') if isinstance(state, dict) else None})
+                    'last_commit': state.get('last_push'), 'last_check': state.get('last_check')})
 
 
 @app.route('/api/summary', methods=['GET'])
@@ -934,33 +915,15 @@ def _github_recent(limit=5):
     return rows
 
 
-def _github_last_check():
+def _github_state():
+    """What the ledger reporter last saved about itself; {} when it has not run or the file cannot be read."""
     import json as _json3
     try:
         with open(ssai_config.GITHUB_STATE_PATH) as f:
             state = _json3.load(f)
-        return state.get('last_check') if isinstance(state, dict) else None
     except (OSError, ValueError):
-        return None
-
-
-def _snapshot_github(total_threats):
-    """What the ledger pusher reports (same logic as /api/github_stats): (last push time, committed so far, still
-    waiting)."""
-    import json as _json2
-    state_file = ssai_config.GITHUB_STATE_PATH
-    last_push, last_id, baseline = None, 0, 0
-    if os.path.exists(state_file):
-        try:
-            with open(state_file) as f:
-                state = _json2.load(f)
-            last_push = state.get('last_push')
-            last_id = state.get('last_id', 0)
-            baseline = state.get('committed_baseline', 0)
-        except (OSError, ValueError):
-            pass
-    total_committed, pending, _ = _github_counts(locals().get('state') or {}, last_id, baseline)
-    return last_push, total_committed, pending
+        return {}
+    return state if isinstance(state, dict) else {}
 
 
 _LEDGER_SIZE = {'at': 0.0, 'n': None}
@@ -981,23 +944,26 @@ def _ledger_size():
     return n
 
 
-def _github_counts(state, last_id, baseline):
+def _github_counts(state):
     """(threats published, sightings waiting, repeat sightings waiting). Published = the ledger's size when the reporter
     recorded it: the old 'rows at or below the cursor minus a baseline' fell to 0 once the retention job deleted old rows."""
+    import findings
+    last_id, baseline = state.get('last_id') or 0, state.get('committed_baseline') or 0
+    # findings that are never published are not waiting to be
+    public = Threat.query.filter(db.or_(Threat.type.is_(None), Threat.type.notin_(findings.NEVER_PUBLISHED)))
     try:
-        state = state if isinstance(state, dict) else {}
         if isinstance(state.get('ledger_size'), int):
             committed = state['ledger_size']
         else:                               # a reporter that has not run since Week 2: count the published ledger itself
             committed = _ledger_size()
             if committed is None:
                 committed = max(0, (Threat.query.filter(Threat.id <= last_id).count() if last_id else 0) - baseline)
-        new = Threat.query.filter(Threat.id > last_id).count() if last_id else Threat.query.count()
+        new = public.filter(Threat.id > last_id).count()
         since = state.get('repeats_since') or state.get('last_push')
         repeats = 0
         if since and last_id:
             cutoff = datetime.fromisoformat(str(since)).replace(tzinfo=None)
-            repeats = Threat.query.filter(Threat.id <= last_id, Threat.last_seen.isnot(None), Threat.last_seen > cutoff).count()
+            repeats = public.filter(Threat.id <= last_id, Threat.last_seen.isnot(None), Threat.last_seen > cutoff).count()
         return committed, new + repeats, repeats
     except Exception:                       # noqa: BLE001 -- a broken state file must not break the dashboard
         return 0, 0, 0
@@ -1045,7 +1011,8 @@ def dashboard_snapshot():
     counts = _snapshot_counts()
     sev_counts = counts['sev_counts']
     models_agg, nodes_with_ai, _ = _snapshot_models()
-    last_push, total_committed, pending = _snapshot_github(counts['total_threats'])
+    github_state = _github_state()
+    total_committed, pending, _ = _github_counts(github_state)
 
     # 2026-09-30: the 300 threats were ~90% of every 5 s poll and rarely change between polls. The page sends back
     # the version it holds (?tv=); when it still matches, `threats` is null and the page keeps what it has. Hashing
@@ -1089,7 +1056,7 @@ def dashboard_snapshot():
         'github_stats': {
             'enabled': True, 'repo': 'gatsbysdream25-max/SwarmSentinel',
             'total_committed': total_committed, 'pending': pending,
-            'last_commit': last_push, 'last_check': _github_last_check(), 'recent': _github_recent(),
+            'last_commit': github_state.get('last_push'), 'last_check': github_state.get('last_check'), 'recent': _github_recent(),
         },
     })
 

@@ -24,6 +24,11 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+# Facts about our own machines, not something an attacker did: a weak setting, a missing update.
+OWN_STATE_TYPES = frozenset({'weak-setting', 'missing-patches'})
+NO_VOTE_TYPES = OWN_STATE_TYPES                                        # nothing for the AI panel to judge: it is so, or it is not
+NEVER_PUBLISHED = OWN_STATE_TYPES | {'decoy-touched', 'redteam-probe-failed'}     # would tell the public where we are weak
+
 DEFAULT_MINUTES = {'critical': 5, 'high': 60, 'medium': 360, 'low': 1440, 'info': 1440}
 _RANK = {'info': 0, 'low': 1, 'medium': 2, 'high': 3, 'critical': 4}
 
