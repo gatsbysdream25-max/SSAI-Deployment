@@ -32,6 +32,12 @@
     return missing ? null : out;
   }
 
+  // Many systems keep logins only in the systemd journal: the same search there, for a machine without auth.log
+  function inJournal(cmd) {
+    var m = /^sudo grep (.*?) \/var\/log\/auth\.log(.*)$/.exec(cmd);
+    return m ? cmd + '\n# no auth.log on that machine? Then:\nsudo journalctl --no-pager SYSLOG_FACILITY=4 SYSLOG_FACILITY=10 | grep ' + m[1] + m[2] : cmd;
+  }
+
   var C = function (cause, tell, fix, cmds) { return { cause: cause, tell: tell, fix: fix, cmds: cmds || [] }; };
 
   var HELP = {
@@ -305,7 +311,7 @@
     return {
       title: base.title, summary: base.summary, start: base.start,
       causes: base.causes.map(function (c) {
-        return { cause: c.cause, tell: c.tell, fix: c.fix, cmds: c.cmds.map(function (x) { return fill(x, v); }).filter(Boolean) };
+        return { cause: c.cause, tell: c.tell, fix: c.fix, cmds: c.cmds.map(function (x) { return fill(x, v); }).filter(Boolean).map(inJournal) };
       })
     };
   }

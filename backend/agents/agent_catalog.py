@@ -30,7 +30,7 @@ CATALOG: Dict[str, dict] = {
     "NetworkScanAgent":     {"tier": "core", "default_on": True,
                              "notes": "nmap sweep of the LAN every 10 minutes: new hosts and risky open ports."},
     "AuthLogAgent":         {"tier": "core", "default_on": True,
-                             "notes": "Watches auth.log for brute force and logins. The most productive detector so far."},
+                             "notes": "Watches auth.log (or the systemd journal) for brute force and logins. The most productive detector so far."},
     "SyslogAgent":          {"tier": "core", "default_on": True,
                              "notes": "Tails syslog for out-of-memory kills, segfaults, break-in attempts and inbound firewall blocks. "
                                       "Rarely fires (0 findings in 30 days) but costs almost nothing."},

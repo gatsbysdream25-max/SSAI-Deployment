@@ -84,6 +84,7 @@ Two programs run on the main machine (the **hub**): the **web app** (dashboard +
 | `panel_rules.py` | The panel's pure rules: how a quorum is worded, the 40% cap on any one model's vote, outliers, and the challenge-round text. |
 | `screenshot_ai.py` | Reads a screenshot with a local vision model; never a cloud one. |
 | `redact.py` | Keeps secrets out of logs |
+| `system_logs.py` | Finds the login and system messages: auth.log/syslog, or the systemd journal where those files are gone |
 | `posture.py`, `decoy.py`, `ids_alerts.py` | The hardening audit, the decoy ports and the Suricata alert reader (`docs/defence-coverage.md`) |
 
 The dashboard's "What this could be?" guides live in `backend/static/ssai-help.js`.

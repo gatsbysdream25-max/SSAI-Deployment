@@ -6,8 +6,8 @@ A finding is a report from the past. The AI panel judges the report, not the mac
     unexpected-listener,
     suspicious-port (this host) is the port still listening?
     c2-beacon, intel-match(ip)  is the connection to that address still open?
-    brute-force, distributed-*  does auth.log show failed logins from that address in the last 48 hours?
-    brute-force-success         does auth.log show a login from that address after failures?
+    brute-force, distributed-*  does the login log show failed logins from that address in the last 48 hours?
+    brute-force-success         does the login log show a login from that address after failures?
     intel-match, malicious-domain, malware-url
                                 does a loaded threat feed still list the indicator?
 
@@ -139,7 +139,7 @@ def _recent(line: str, now: datetime) -> bool:
 
 
 def failed_login_count(ip: Optional[str], read_tail=None, now: Optional[datetime] = None) -> Optional[int]:
-    """How many failed logins auth.log shows in the last 48 hours (from `ip`, or in total when ip is None); None when it
+    """How many failed logins the login log shows in the last 48 hours (from `ip`, or in total when ip is None); None when it
     cannot be read. The finding's own text is never trusted for this number (a merged finding keeps its first count)."""
     lines = _auth_lines(read_tail or _read_tail)
     if lines is None:
@@ -173,7 +173,7 @@ def failed_logins(threat: dict, read_tail, now: datetime) -> dict:
     ip = _addr().find_ip(ind)
     count = failed_login_count(ip, read_tail, now)
     if count is None:
-        return _result(INCONCLUSIVE, "auth-log", "auth.log could not be read here")
+        return _result(INCONCLUSIVE, "auth-log", "the login log could not be read here")
     fails = range(count)
     if fails:
         who = f"from {ip}" if ip else "in total"
@@ -184,7 +184,7 @@ def failed_logins(threat: dict, read_tail, now: datetime) -> dict:
 def login_after_failures(threat: dict, read_tail, now: datetime) -> dict:
     lines = _auth_lines(read_tail)
     if lines is None:
-        return _result(INCONCLUSIVE, "auth-log", "auth.log could not be read here")
+        return _result(INCONCLUSIVE, "auth-log", "the login log could not be read here")
     ind = _indicator(threat)
     au = _addr()
     ip, fails = au.find_ip(ind), 0
@@ -199,7 +199,7 @@ def login_after_failures(threat: dict, read_tail, now: datetime) -> dict:
                 fails += 1
         elif "Accepted " in ln and au.ssh_source(ln) == ip and fails >= 1:
             return _result(CONFIRMED, "auth-log", f"a login from {ip} followed {fails} failed attempts")
-    return _result(NOT_CONFIRMED, "auth-log", f"auth.log shows no login from {ip} after failed attempts in the last 48 hours")
+    return _result(NOT_CONFIRMED, "auth-log", f"the login log shows no login from {ip} after failed attempts in the last 48 hours")
 
 
 def feed_listed(threat: dict, store) -> dict:
@@ -238,6 +238,8 @@ def _ss(args: list) -> str:
 
 
 def _read_tail(path: str, size: int) -> Optional[str]:
+    if path == AUTH_LOG:                                    # or the journal, where there is no such file
+        return _sibling("system_logs").recent_text("auth", size)
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)

@@ -5,6 +5,9 @@
 - **An agent that cannot do its job no longer looks healthy.** After three failed scans in a row it shows "failing" with the
   reason, on its card and in `ssai-status`. A missing `auth.log` or `syslog`, a missing nmap or a failed command is said out
   loud: before, the login watcher on a machine without rsyslog saw nothing and said nothing.
+- **Logins are watched on machines without `auth.log`** (Debian 12+, Fedora, Arch and others): the login and system watchers, and
+  the check that runs before an address is blocked, read the systemd journal there. They also switch to it when `auth.log` is
+  left behind but nothing writes to it any more. Fedora's `/var/log/secure` and `messages` are read too.
 - Agents that scan every 30 minutes or 6 hours were shown as offline between scans. They now report in every 5 minutes.
 - **Hardening audit** (`HostPostureAgent`, on by default), **decoy ports** (`DecoyAgent`, off by default), **Suricata alerts**
   (`SuricataAgent`, starts where Suricata is installed), **MITRE ATT&CK** techniques on findings and exports, and a **Defence

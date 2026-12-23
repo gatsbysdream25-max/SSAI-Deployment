@@ -56,4 +56,4 @@ Every finding that fits one carries its ATT&CK technique ("T1110 Brute Force"), 
 ## When an agent cannot do its job
 
 An agent whose scans fail three times in a row shows **failing** with the reason, on its card and in `ssai-status`. One that has
-nothing to look at (no `/var/log/auth.log`, for example) stays active but says so in the same places.
+nothing to look at (no log file and no readable journal, for example) stays active but says so in the same places.

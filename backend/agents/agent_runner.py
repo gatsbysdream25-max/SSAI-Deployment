@@ -52,6 +52,7 @@ import lineage
 import redteam
 import outbox
 import node_status
+import system_logs
 import posture
 import decoy
 import ids_alerts
@@ -543,6 +544,74 @@ def _save_offset(agent, path):
         agent._saved_tail = cur
 
 
+def _open_log(agent, kind):
+    """Choose where `agent` reads its log (system_logs.pick) and where in it to start: where the last run stopped, else at
+    the end. Moving between a file and the journal forgets the place in the one left behind, so nothing is read twice, and
+    the one left behind is read to its end first, so nothing is missed: log rotation can make a file vanish for a moment."""
+    path = system_logs.pick(kind)
+    st, key = state_store.store(), 'journal:' + kind
+    before, agent._log_path = getattr(agent, '_log_path', ''), path          # '' = first time in this run
+    agent._journal = agent._unread = None
+    if path is not None:
+        saved = st.get(agent.name_id, key)
+        if before is None or saved:
+            agent._unread = system_logs.Tail(kind, saved)
+            st.put(agent.name_id, key, {})
+            st.put(agent.name_id, 'tail:' + path, {})
+        _resume_offset(agent, path)
+        return
+    saved = st.get(agent.name_id, key) or {}
+    if not saved:
+        # The file this agent used to read stopped being written: carry on from its last line, not from now.
+        ends = [os.stat(p).st_mtime for p in system_logs.FILES[kind]
+                if os.path.exists(p) and (p == before or st.get(agent.name_id, 'tail:' + p))]
+        saved = {'at': max(ends) if ends else getattr(agent, '_log_read_at', None)}
+    agent._journal = system_logs.Tail(kind, saved)
+    if before != path and system_logs.journal_available():
+        agent.log.info(f'no live log file for {kind} messages here: reading the systemd journal')
+
+
+def _read_new_lines(agent, kind, what, handle):
+    """Give every new line of the `kind` log to handle(line, now). Returns False, with the reason on the agent's card, when
+    there is no log it can read; `what` starts that sentence ("logins are")."""
+    if getattr(agent, '_log_path', '') != system_logs.pick(kind) or not hasattr(agent, '_journal'):
+        _open_log(agent, kind)
+    path = agent._log_path
+    if agent._unread is not None:                # what the journal got before the file was there
+        unread, agent._unread = agent._unread, None
+        try:
+            for at, line in unread.read():
+                handle(line, at)
+        except (system_logs.LogUnavailable, RuntimeError) as e:
+            agent.log.warning(f'the last journal entries before {path} came back were not read: {e}')
+    agent._log_read_at = time.time()
+    try:
+        if path is None:
+            for at, line in agent._journal.read():
+                handle(line, at)                 # the journal knows when it happened, also after a long stop
+            position = agent._journal.position()
+            if position != getattr(agent, '_saved_journal', None):
+                if state_store.store().put(agent.name_id, 'journal:' + kind, position):
+                    agent._saved_journal = position
+            return True
+        _rotated(agent, path)
+        with open(path, 'r', errors='ignore') as f:
+            f.seek(agent._last_pos)
+            lines = f.readlines()
+            agent._last_pos = f.tell()
+    except system_logs.LogUnavailable as e:
+        agent._cannot_see(f'{what} NOT being watched here: no {" or ".join(system_logs.FILES[kind])}, and {e}')
+        return False
+    except PermissionError:
+        agent._cannot_see(f'{what} NOT being watched here: no permission to read {path} '
+                          '(the agent runner must run as root or be in the adm group)')
+        return False
+    for line in lines:
+        handle(line, None)
+    _save_offset(agent, path)
+    return True
+
+
 def _interval_scale():
     """SSAI_INTERVAL_SCALE (default 1) multiplies every agent's interval. A sandbox sets e.g. 0.2 so its drills
     (backend/tools/sandbox_drills.py) finish in minutes; production leaves it alone. Clamped to 0.01..10."""
@@ -773,7 +842,7 @@ class NetworkScanAgent(BaseAgent):
 class AuthLogAgent(BaseAgent):
     name_id = 'AuthLogAgent'
     role = 'log_monitor'
-    description = 'Watches /var/log/auth.log for brute force and failed logins'
+    description = 'Watches the login log (auth.log or the systemd journal) for brute force and failed logins'
     interval = 30
 
     # Distributed ("low-and-slow") brute force: many addresses, each staying under the per-address threshold of 5.
@@ -825,7 +894,7 @@ class AuthLogAgent(BaseAgent):
         self._bf_success = _BoundedSet(10000)
         self._recent_fails = deque(maxlen=self.SPREAD_KEEP)
         self._last_spread_alert = float('-inf')
-        _resume_offset(self, '/var/log/auth.log')
+        _open_log(self, 'auth')
         self._load_slow()
 
     def _load_slow(self):
@@ -1050,26 +1119,10 @@ class AuthLogAgent(BaseAgent):
         )
 
     def scan(self):
-        """Read the new lines of /var/log/auth.log: count failed logins per address (alert at 5, 20 and 50) and report
-        the first successful SSH login from each address and user."""
-        log_path = '/var/log/auth.log'
-        if not os.path.exists(log_path):
-            self._cannot_see(f'{log_path} does not exist, so logins and password guessing are NOT being watched here '
-                             '(Debian/Ubuntu: sudo apt install rsyslog)')
-            return
-        _rotated(self, log_path)
-        try:
-            with open(log_path, 'r', errors='ignore') as f:
-                f.seek(self._last_pos)
-                new_lines = f.readlines()
-                self._last_pos = f.tell()
-            for line in new_lines:
-                self.handle_line(line)
-            _save_offset(self, log_path)
+        """Read the new login messages (auth.log, or the journal): count failed logins per address (alert at 5, 20 and 50)
+        and report the first successful SSH login from each address and user."""
+        if _read_new_lines(self, 'auth', 'logins and password guessing are', self.handle_line):
             self._save_slow()
-        except PermissionError:
-            self._cannot_see(f'no permission to read {log_path}, so logins are NOT being watched here '
-                             '(the agent runner must run as root or be in the adm group)')
 
     def handle_line(self, line, now=None):
         """Act on one auth.log line: a failed login (per-address alarm at 5, 20 and 50 within 48 hours, plus the distributed
@@ -1120,7 +1173,7 @@ class AuthLogAgent(BaseAgent):
 class SyslogAgent(BaseAgent):
     name_id = 'SyslogAgent'
     role = 'log_monitor'
-    description = 'Tails /var/log/syslog for anomalies and intrusion indicators'
+    description = 'Watches the system log (syslog or the systemd journal) for anomalies and intrusion indicators'
     interval = 45
 
     PATTERNS = [
@@ -1134,27 +1187,12 @@ class SyslogAgent(BaseAgent):
     ]
 
     def setup(self):
-        _resume_offset(self, '/var/log/syslog')
+        _open_log(self, 'system')
 
     def scan(self):
-        """Read the new lines of /var/log/syslog and report the first pattern in PATTERNS that matches each line.
-        Firewall blocks are only reported when they are inbound (public source to private destination)."""
-        log_path = '/var/log/syslog'
-        if not os.path.exists(log_path):
-            self._cannot_see(f'{log_path} does not exist, so system messages are NOT being watched here '
-                             '(Debian/Ubuntu: sudo apt install rsyslog)')
-            return
-        _rotated(self, log_path)
-        try:
-            with open(log_path, 'r', errors='ignore') as f:
-                f.seek(self._last_pos)
-                lines = f.readlines()
-                self._last_pos = f.tell()
-            for line in lines:
-                self.handle_line(line)
-            _save_offset(self, log_path)
-        except PermissionError:
-            self._cannot_see(f'no permission to read {log_path} (the agent runner must run as root or be in the adm group)')
+        """Read the new system messages (syslog, or the journal) and report the first pattern in PATTERNS that matches each
+        line. Firewall blocks are only reported when they are inbound (public source to private destination)."""
+        _read_new_lines(self, 'system', 'system messages are', lambda line, now=None: self.handle_line(line))
 
     def handle_line(self, line):
         """Report the first pattern in PATTERNS that matches one syslog line (firewall blocks only when inbound)."""
@@ -2523,7 +2561,8 @@ class HostHealthAgent(BaseAgent):
                    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app.py')]
     HASH_MAX_BYTES = 32 * 1024 * 1024
     # Logs that can explain an account-file change (change_evidence.py); only their last LOG_TAIL_BYTES are read.
-    EVIDENCE_LOGS = ('/var/log/auth.log', '/var/log/dpkg.log', '/var/log/apt/history.log')
+    # 'auth' is the login log, wherever this machine keeps it (system_logs.py).
+    EVIDENCE_LOGS = ('auth', '/var/log/dpkg.log', '/var/log/apt/history.log')
     LOG_TAIL_BYTES = 512 * 1024
 
     # Baseline survives restarts, so changes made while the agent was down (e.g. a code
@@ -2661,6 +2700,9 @@ class HostHealthAgent(BaseAgent):
         """The recent lines of the logs that can explain an account change. A missing or unreadable log is skipped."""
         lines = []
         for log_path in self.EVIDENCE_LOGS:
+            if log_path in system_logs.FILES:
+                lines += (system_logs.recent_text(log_path, self.LOG_TAIL_BYTES) or '').splitlines()
+                continue
             try:
                 with open(log_path, 'rb') as f:
                     f.seek(0, os.SEEK_END)

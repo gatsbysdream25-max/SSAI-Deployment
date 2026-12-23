@@ -95,7 +95,9 @@ class Problems(unittest.TestCase):
 
     def test_a_missing_auth_log_is_said_out_loud(self):
         a = R.AuthLogAgent()
-        with mock.patch.object(R.os.path, 'exists', return_value=False), self.assertLogs('AuthLogAgent', 'WARNING'):
+        with mock.patch.object(R.os.path, 'exists', return_value=False), \
+                mock.patch.object(R.system_logs, 'journal_available', return_value=False), \
+                self.assertLogs('AuthLogAgent', 'WARNING'):
             a._scan_once()
         self.assertIn('NOT being watched', a._last_error)
 
