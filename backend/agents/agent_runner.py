@@ -55,6 +55,7 @@ import node_status
 import posture
 import decoy
 import ids_alerts
+import rustdesk_watch
 ssai_config.ensure_dirs()
 
 try:
@@ -3150,6 +3151,61 @@ class SuricataAgent(BaseAgent):
         return 1
 
 
+# ── 20. RustDesk sign-ins (rustdesk_watch.py) ─────────────────────────────────
+class RustDeskAgent(BaseAgent):
+    """RustDesk checks its own password, so its sign-ins never reach auth.log (2026-12-21). RustDesk is pointed once at
+    a receiver on 127.0.0.1 (sudo rustdesk --option api-server http://127.0.0.1:5098) and reports every connection,
+    sign-in, lockout and file transfer there; rustdesk_watch.py turns them into findings. Without that, RustDesk's own
+    log still shows connections from outside the allowed networks."""
+    name_id = 'RustDeskAgent'
+    role = 'remote_access_monitor'
+    description = 'RustDesk remote-desktop sign-ins, failed attempts and lockouts on this machine'
+    interval = 15
+
+    def setup(self):
+        self.nets = rustdesk_watch.allowed_networks()
+        self.receiver = None
+        try:
+            self.receiver = rustdesk_watch.Receiver(rustdesk_watch.Tracker(self.nets)).start()
+            host, port = self.receiver.address[:2]
+            self.log.info(f'listening for RustDesk audit reports on {host}:{port} '
+                          f'(point RustDesk at it: sudo rustdesk --option api-server http://{host}:{port})')
+        except OSError as e:
+            self.log.warning(f'RustDesk receiver not started ({e}); reading RustDesk\'s log file only')
+        self.log_path = rustdesk_watch.log_file()
+        _resume_offset(self, self.log_path)
+
+    def teardown(self):
+        if getattr(self, 'receiver', None) is not None:
+            self.receiver.close()
+
+    def _report(self, findings):
+        for f in findings:
+            self._submit(url=f['url'], threat_type=f['threat_type'], severity=f['severity'],
+                         description=f['description'], detected_by=self.name_id)
+
+    def scan(self):
+        if self.receiver is not None:
+            self._report(self.receiver.drain())
+        else:
+            self._cannot_see('the RustDesk receiver could not be opened, so only connections from outside are seen, not '
+                             'sign-ins or lockouts (is another program using its port?)')
+        path = self.log_path
+        if not path or not os.path.exists(path):
+            return
+        _rotated(self, path)
+        try:
+            with open(path, 'r', errors='ignore') as f:
+                f.seek(self._last_pos)
+                lines = f.readlines()
+                self._last_pos = f.tell()
+        except PermissionError:
+            self._cannot_see(f'no permission to read {path} (the agent runner must run as root)')
+            return
+        self._report(rustdesk_watch.log_findings(lines, self.nets))
+        _save_offset(self, path)
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 AGENTS = [
     NetworkScanAgent,
@@ -3162,6 +3218,7 @@ AGENTS = [
     HostPostureAgent,
     SuricataAgent,
     DecoyAgent,
+    RustDeskAgent,
     LocalAnalyzerAgent,
     SwarmConsensusAgent,
     ConsensusVerifierAgent,

@@ -13,7 +13,7 @@ TECHNIQUES = {
     'T1059': 'Command and Scripting Interpreter', 'T1059.001': 'PowerShell', 'T1070.001': 'Clear Windows Event Logs',
     'T1071': 'Application Layer Protocol', 'T1071.004': 'Application Layer Protocol: DNS', 'T1078': 'Valid Accounts',
     'T1098': 'Account Manipulation', 'T1098.004': 'SSH Authorized Keys', 'T1110': 'Brute Force',
-    'T1136.001': 'Create Account: Local Account', 'T1204': 'User Execution', 'T1489': 'Service Stop',
+    'T1136.001': 'Create Account: Local Account', 'T1204': 'User Execution', 'T1219': 'Remote Access Tools', 'T1489': 'Service Stop',
     'T1499': 'Endpoint Denial of Service', 'T1543.002': 'Systemd Service', 'T1543.003': 'Windows Service',
     'T1546.004': 'Unix Shell Configuration Modification', 'T1547.013': 'XDG Autostart Entries',
     'T1548.003': 'Sudo and Sudo Caching', 'T1556.003': 'Pluggable Authentication Modules',
@@ -34,6 +34,8 @@ BY_TYPE = {
     'node-silent': ('T1562.001',), 'syn-flood': ('T1499',), 'firewall-block': ('T1595',), 'refused-connection': ('T1595',),
     'intrusion-attempt': ('T1021.004',), 'phishing-email': ('T1566',), 'email-quarantine': ('T1566',),
     'decoy-touched': ('T1046',),
+    'rustdesk-sign-in': ('T1219',), 'rustdesk-outside-range': ('T1219',), 'rustdesk-session-scope': ('T1219',),
+    'rustdesk-failed-attempts': ('T1110',), 'rustdesk-lockout': ('T1110',), 'rustdesk-terminal-login': ('T1110',),
 }
 
 # A changed file says more than its kind: which technique depends on where the file is. First match wins.
@@ -61,6 +63,7 @@ COVERAGE = (
     ('Protect', 'Attacks SwarmSentinel itself to check that it holds', ('RedTeamAgent',), ()),
     ('Detect', 'Watches logins and password guessing', ('AuthLogAgent', 'WinLoginAgent'),
      ('ssh-login', 'brute-force', 'brute-force-success', 'sudo-failure', 'remote-login')),
+    ('Detect', 'Watches RustDesk remote-desktop sign-ins', ('RustDeskAgent',), ('rustdesk-sign-in', 'rustdesk-lockout')),
     ('Detect', 'Watches programs for miners and reverse shells', ('ProcessMonitorAgent', 'WinProcessAgent'),
      ('suspicious-process', 'suspicious-script')),
     ('Detect', 'Watches connections for malware calling home', ('SocketWatchAgent',), ('c2-beacon', 'intel-match', 'unexpected-listener')),

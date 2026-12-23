@@ -9,7 +9,7 @@ is working, not because it is installed.
 |---|---|---|
 | Identify | Risky open ports on the network (`NetworkScanAgent`); weak settings and missing security updates on each Linux machine (`HostPostureAgent`) | Scanning devices for known vulnerabilities (CVEs): GVM/OpenVAS |
 | Protect | Tests its own defences every 6 hours (`RedTeamAgent`); `deploy/harden.sh` locks down its services | Changing your settings: it tells you the command, you run it |
-| Detect | Logins, programs, connections, system files, threat lists, name lookups, silent machines; decoy ports (`DecoyAgent`); Suricata's alerts (`SuricataAgent`) | Inspecting traffic: Suricata does it, SwarmSentinel reads its alerts. Full packet capture: Arkime, Zeek, Malcolm |
+| Detect | Logins, RustDesk sign-ins ([setup](rustdesk.md)), programs, connections, system files, threat lists, name lookups, silent machines; decoy ports (`DecoyAgent`); Suricata's alerts (`SuricataAgent`) | Inspecting traffic: Suricata does it, SwarmSentinel reads its alerts. Full packet capture: Arkime, Zeek, Malcolm |
 | Respond | Several AI models vote on each serious finding, a person approves, a block ends by itself; incident reports; SIEM, STIX and TAXII export | Case management for a team: TheHive |
 | Recover | `deploy/backup_full.sh`, `deploy/test-restore.sh` (you run them) | Backing up everything else you own |
 

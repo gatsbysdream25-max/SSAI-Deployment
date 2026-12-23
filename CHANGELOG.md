@@ -9,6 +9,7 @@
 - **Hardening audit** (`HostPostureAgent`, on by default), **decoy ports** (`DecoyAgent`, off by default), **Suricata alerts**
   (`SuricataAgent`, starts where Suricata is installed), **MITRE ATT&CK** techniques on findings and exports, and a **Defence
   coverage** card in Settings that counts only what is working. See `docs/defence-coverage.md`.
+- **RustDesk sign-ins, lockouts and file transfers** are watched where RustDesk is installed (`docs/rustdesk.md`).
 - **The public ledger no longer receives findings about your own weak spots**: failed self-tests, and the new weak-setting,
   missing-update and decoy findings. Entries already published stay until removed.
 - In Docker, the watch on SwarmSentinel's own `app.py` pointed at a file that does not exist.

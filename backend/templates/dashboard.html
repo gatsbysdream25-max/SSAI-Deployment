@@ -1409,6 +1409,11 @@ const HOME_COPY = {
   'suspicious-process':  { icon: '❓', lvl: 'attention', title: 'An unrecognized program is running',
                            desc: "Software is running that doesn't match anything expected on this machine." },
   // no lvl: how serious these are differs per finding, so the severity decides and the finding's own words are shown
+  'rustdesk-sign-in':    { icon: '🖥️', title: 'Someone signed in over RustDesk' },
+  'rustdesk-file-transfer': { icon: '📁', title: 'Files were transferred over RustDesk' },
+  'rustdesk-failed-attempts': { icon: '🔨', title: 'Repeated failed RustDesk sign-ins' },
+  'rustdesk-lockout':    { icon: '🔨', title: 'RustDesk locked out someone guessing the password' },
+  'rustdesk-outside-range': { icon: '🚨', title: 'A RustDesk connection came from outside your networks' },
   'weak-setting':        { icon: '🔧', title: 'A setting on one of your machines is weak' },
   'missing-patches':     { icon: '🩹', title: 'Security updates are waiting' },
   'decoy-touched':       { icon: '🪤', title: 'Something touched a decoy' },

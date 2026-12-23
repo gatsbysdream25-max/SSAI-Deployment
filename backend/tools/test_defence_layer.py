@@ -179,6 +179,21 @@ def eve(**kw):
     return json.dumps({'event_type': 'alert', 'src_ip': WAN, 'dest_ip': LAN, 'dest_port': 22, 'alert': alert, **kw})
 
 
+class RustDesk(unittest.TestCase):
+    def test_no_kind_of_rustdesk_finding_is_published(self):
+        with open(os.path.join(BACKEND, 'agents', 'rustdesk_watch.py'), encoding='utf-8') as f:
+            kinds = set(re.findall(r'"(rustdesk-[a-z-]+)"', f.read())) - {'rustdesk-receiver'}      # a thread's name
+        self.assertIn('rustdesk-sign-in', kinds)
+        self.assertLessEqual(kinds, findings.NEVER_PUBLISHED)
+
+    def test_without_its_receiver_the_agent_says_what_it_misses(self):
+        a = R.RustDeskAgent()
+        a.receiver, a.log_path = None, None
+        with mock.patch.object(R, 'heartbeat'), self.assertLogs('RustDeskAgent', 'WARNING'):
+            a._scan_once()
+        self.assertIn('receiver could not be opened', a._last_error)
+
+
 class Suricata(unittest.TestCase):
     def parse(self, line):
         return ids_alerts.parse(line, R._is_private_ip)

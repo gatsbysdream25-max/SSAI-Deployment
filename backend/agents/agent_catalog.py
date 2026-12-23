@@ -56,6 +56,10 @@ CATALOG: Dict[str, dict] = {
                              "notes": "Opens decoy ports (1433, 2323, 5901, 6379; change with SSAI_DECOY_PORTS) that lead nowhere and "
                                       "reports who connects: a sign that someone inside is looking around. Off by default because it "
                                       "opens ports; the machine's firewall must let them in."},
+    "RustDeskAgent":        {"tier": "core", "default_on": True,
+                             "notes": "RustDesk remote-desktop sign-ins, failed attempts, lockouts and file transfers on this machine "
+                                      "(RustDesk checks its own password, so auth.log never sees them). Point RustDesk at it once: "
+                                      "sudo rustdesk --option api-server http://127.0.0.1:5098. Starts only where RustDesk is installed."},
     "IntelFeedAgent":       {"tier": "intel", "default_on": True,
                              "notes": "Loads free abuse.ch feeds (ThreatFox, Feodo Tracker: CC0, no key) into a local store; the connection and DNS "
                                       "agents raise a threat only when a device on your network touches a listed indicator."},
@@ -161,11 +165,20 @@ def _needs_a_real_host():
 # offered as an option (an operator's explicit switch still wins). This is how one build runs on any network: a
 # laptop with no Pi-hole never starts the Pi-hole agent, and one that later gets PIHOLE_IP/PIHOLE_PASSWORD in .env
 # starts it within ~30 s. Each check returns "" when satisfied, or a short reason.
+def _needs_rustdesk():
+    """RustDeskAgent has something to watch only where RustDesk is installed (its program, or the service's log folder)."""
+    log_dir = os.path.dirname((os.environ.get("SSAI_RUSTDESK_LOG") or "/root/.local/share/logs/RustDesk/server/x").strip())
+    if shutil.which("rustdesk") or os.path.isdir(log_dir):
+        return ""
+    return "RustDesk is not installed here"
+
+
 REQUIRES = {
     "PiHoleAgent": _needs_env("PIHOLE_IP", "PIHOLE_PASSWORD"),
     "NetworkScanAgent": _needs_program("nmap"),
     "SuricataAgent": _needs_suricata,
     "HostPostureAgent": _needs_a_real_host,
+    "RustDeskAgent": _needs_rustdesk,
 }
 
 
