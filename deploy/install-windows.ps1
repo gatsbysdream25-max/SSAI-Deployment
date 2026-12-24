@@ -44,8 +44,8 @@
   Windows' Task Scheduler, never by SwarmSentinel). Without it the hub starts when you sign in.
 
 .PARAMETER SkipModels
-  A hub normally also downloads local AI models sized to the PC's memory (about 12 GB with 16 GB of memory or more: gemma4:12b
-  and hermes3), so the AI panel has local voices from the start. Add a free Groq key for the third voice a full verdict needs.
+  A hub normally also downloads local AI models sized to the PC's memory (10 to 15 GB: three
+  small models from three makers), so the AI panel can reach a full verdict from the start with no cloud key.
   -SkipModels leaves the download out; deploy/get-models.sh does it later.
 
 .PARAMETER CheckOnly

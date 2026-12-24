@@ -266,7 +266,7 @@ class OneVotePerModel(unittest.TestCase):
         import tempfile
         switches = os.path.join(tempfile.mkdtemp(), 'ai_providers.json')      # these voices are off by default: switch them on here,
         with open(switches, 'w') as f:                                          # never through the hub's real file
-            json.dump({'enabled': {n: True for n in ('ollama', 'ollama-mistral', 'ollama-hermes3', 'ollama-gemma4')}}, f)
+            json.dump({'enabled': {n: True for n in ('ollama', 'ollama-mistral', 'ollama-granite4-1-3b', 'ollama-gemma4')}}, f)
         swarm._WEIGHTS_PATH, swarm._PROVIDERS_PATH = '/nonexistent-in-tests.json', switches
         swarm._weights_cache.update(mtime=None, weights={})
         swarm._overrides_cache.update(mtime=None, data={})
@@ -283,9 +283,9 @@ class OneVotePerModel(unittest.TestCase):
     def test_general_voice_on_a_named_voices_model_is_dropped(self):
         generic = ollama_voice('ollama', 'mistral:latest', generic=True)          # listed first, as in the config file
         named = ollama_voice('ollama-mistral', 'mistral')
-        other = ollama_voice('ollama-hermes3', 'hermes3')
+        other = ollama_voice('ollama-granite4-1-3b', 'granite4.1:3b')
         kept, skipped = swarm.unique_voices([generic, named, other])
-        self.assertEqual([p.name for p in kept], ['ollama-mistral', 'ollama-hermes3'])
+        self.assertEqual([p.name for p in kept], ['ollama-mistral', 'ollama-granite4-1-3b'])
         self.assertEqual(skipped, [('ollama', 'ollama-mistral')])
 
     def test_localhost_and_loopback_are_the_same_server(self):
@@ -311,12 +311,12 @@ class OneVotePerModel(unittest.TestCase):
         calls = []
         a = panel(ollama_voice('ollama', 'mistral:latest', calls=calls, generic=True),
                   ollama_voice('ollama-mistral', 'mistral', calls=calls),
-                  ollama_voice('ollama-hermes3', 'hermes3', verdict='suspicious', calls=calls))
+                  ollama_voice('ollama-granite4-1-3b', 'granite4.1:3b', verdict='suspicious', calls=calls))
         with self.assertLogs('ai_swarm', 'WARNING') as logs:
             r1 = a.analyze(Event())
             r2 = a.analyze(Event())
-        self.assertEqual(sorted(calls), ['ollama-hermes3', 'ollama-hermes3', 'ollama-mistral', 'ollama-mistral'])
-        self.assertEqual(sorted(r1['ai_sources']), ['ollama-hermes3', 'ollama-mistral'])
+        self.assertEqual(sorted(calls), ['ollama-granite4-1-3b', 'ollama-granite4-1-3b', 'ollama-mistral', 'ollama-mistral'])
+        self.assertEqual(sorted(r1['ai_sources']), ['ollama-granite4-1-3b', 'ollama-mistral'])
         self.assertNotIn('ollama', r1['models'])
         self.assertEqual(sorted(r2['ai_sources']), sorted(r1['ai_sources']))         # answers arrive in any order
         self.assertEqual(sum('asks the same model as ollama-mistral' in line for line in logs.output), 1)

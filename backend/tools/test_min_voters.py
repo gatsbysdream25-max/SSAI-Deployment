@@ -78,7 +78,7 @@ class Rule(unittest.TestCase):
         self.assertIn('0 of the 2 local models', q['degraded_reason'])
 
     def test_one_local_model_on_the_panel_does_not_make_every_verdict_degraded(self):
-        q = self.run_panel(Voice('groq'), Voice('gemini'), Voice('gemma', True))
+        q = self.run_panel(Voice('groq'), Voice('claude'), Voice('gemma', True))      # three makers
         self.assertFalse(q['degraded'])
         self.assertEqual((q['min_local'], q['roster_local']), (1, 1))      # the shortfall is stated, not hidden
 

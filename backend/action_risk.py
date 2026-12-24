@@ -28,8 +28,9 @@ confirms the process is still running, and an alert channel has been tested. It 
 """
 from __future__ import annotations
 
-import re
 from typing import Optional, Tuple
+
+from model_family import known_family
 
 SEVERITIES = ("informational", "low", "medium", "high", "critical")
 _ALIASES = {"info": "informational", "informational": "informational", "low": "low", "medium": "medium", "med": "medium",
@@ -37,22 +38,6 @@ _ALIASES = {"info": "informational", "informational": "informational", "low": "l
 MIN_FAMILIES_FLOOR = 2
 MIN_CONFIDENCE_FLOOR = 80
 DEFAULT_STANDARD = {"min_families": 2, "min_confidence": 90}
-
-# model name -> family. Order matters: the first match wins (hermes and the llama-derived models are Llama underneath).
-_FAMILIES = (
-    (r"llama|hermes|nous", "meta-llama"),
-    (r"mistral|mixtral|codestral|ministral", "mistral"),
-    (r"gemma|gemini", "google"),
-    (r"\bphi|phi-?\d", "microsoft-phi"),
-    (r"qwen", "qwen"),
-    (r"deepseek", "deepseek"),
-    (r"claude", "anthropic"),
-    (r"gpt|\bo[134]\b|o[134]-mini|chatgpt", "openai"),
-    (r"grok", "xai"),
-    (r"kimi|moonshot", "moonshot"),
-    (r"command-?r|cohere", "cohere"),
-    (r"granite", "ibm"),
-)
 
 
 def severity(raw) -> str:
@@ -67,13 +52,8 @@ def stricter(*values) -> str:
 
 
 def family_of(model: Optional[str]) -> Optional[str]:
-    m = str(model or "").strip().lower()
-    if not m:
-        return None
-    for pattern, family in _FAMILIES:
-        if re.search(pattern, m):
-            return family
-    return None
+    """The model's family, or None when it is not known (then its vote does not count here)."""
+    return known_family(model)
 
 
 def standard(raw) -> dict:
@@ -89,9 +69,10 @@ def standard(raw) -> dict:
 
 def _hub_voters() -> dict:
     """provider id -> (model, may vote on this hub), from the hub's own registry. A vote's "ai" field is the provider id
-    (for example groq, ollama-gemma4). "May vote" = switched on and not weighted out. Never raises."""
+    (for example groq, ollama-gemma4). "May vote" = switched on, not weighted out, and not kept from voting by the exam (agents/voters.py). Never raises."""
     try:
-        from agents import ai_swarm_agent as swarm
+        from agents import ai_swarm_agent as swarm, voters
+        swarm._apply_model_config()                        # a voice may have been added or removed since the start
         overrides, weights = swarm.load_provider_overrides(), swarm.load_weights()
         out = {}
         for p in swarm.PROVIDER_REGISTRY:
@@ -99,7 +80,8 @@ def _hub_voters() -> dict:
             if not pid:
                 continue
             try:
-                on = swarm.provider_enabled(pid, overrides) and not swarm._switched_off(weights.get(pid))
+                on = (swarm.provider_enabled(pid, overrides) and not swarm._switched_off(weights.get(pid))
+                      and voters.may_vote(pid, p.get("model") or ""))
             except Exception:                              # noqa: BLE001
                 on = False
             out[str(pid)] = (p.get("model"), bool(on))

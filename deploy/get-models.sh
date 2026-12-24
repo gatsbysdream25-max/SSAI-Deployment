@@ -38,19 +38,20 @@ ram_gb() {
 RAM=$(ram_gb)
 FREE_GB=$(df -BG --output=avail "$REPO" | tail -1 | tr -dc '0-9')
 
-# ── which models? Only ones that measured well (2026-12-14). Mistral used to be picked as a third local voice, but it hedged
-# on nearly everything (strict recall 20%, measured 2026-09-19) and config/ai_models.json says to keep it off; under the
-# majority rule a hedger pushes verdicts toward "suspicious". gemma4:12b measured best of the local models (F1 96.4 on 80
-# indicators, 2026-10-15). hermes3 catches a lot but raises false alarms, so it is the second voice, not the first.
-# Two local voices plus one free cloud voice (Groq) make the panel's minimum of 3. With no cloud key, verdicts say
-# "degraded" until a third voice is added: that is the honest label, not a fault.
+# ── which models? Three from three different makers, so the panel reaches a full verdict with no cloud key. All of them passed the
+# voter exam (backend/config/ai_exam_results.json, 2026-12-24; a test checks this list against it). All three are asked at once and the
+# panel waits 150 s: on 4 processor threads without a graphics card gemma4:e2b, granite4.1:3b and qwen3.5:4b took 45 to 71 s per
+# finding. olmo-3 is more accurate than granite but took up to 121 s that way, and gemma4:12b about 97 s alone, so both need a card.
+GPU_GB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | awk '{print int($1/1000)}' || true)
+GPU_GB=${GPU_GB:-0}
 if [ -z "$MODELS" ]; then
-  if   [ "$RAM" -ge 15 ]; then MODELS="gemma4:12b hermes3"             # about 12 GB of disk, one in memory at a time
-  elif [ "$RAM" -ge 8 ];  then MODELS="hermes3"                        # about 5 GB of disk; gemma4:12b needs more memory than this
+  if   [ "$RAM" -ge 15 ] && [ "$GPU_GB" -ge 8 ]; then MODELS="gemma4:12b olmo-3:7b-instruct qwen3.5:4b"   # 15 GB of disk
+  elif [ "$RAM" -ge 7 ];  then MODELS="gemma4:e2b granite4.1:3b qwen3.5:4b"                               # 10 GB
+  elif [ "$RAM" -ge 4 ];  then MODELS="granite4.1:3b"                                                   # 2 GB; add free cloud keys
   else die "only $RAM GB of memory: too little for a useful local model. Use free cloud keys instead (Settings, AI models and API keys)"
   fi
 fi
-NEED_GB=$(( $(echo "$MODELS" | wc -w) * 8 + 4 ))
+NEED_GB=$(( $(echo "$MODELS" | wc -w) * 5 + 4 ))
 say "this machine: ${RAM} GB memory, ${FREE_GB} GB free disk. Models: $MODELS (needs about ${NEED_GB} GB)"
 [ "$FREE_GB" -ge "$NEED_GB" ] || die "not enough free disk: have ${FREE_GB} GB, need about ${NEED_GB} GB"
 if [ "$DRY" = 1 ]; then echo "[dry-run] would install Ollama if missing, pull: $MODELS, then switch them on for the panel"; exit 0; fi
@@ -76,8 +77,14 @@ for m in $MODELS; do
   ollama pull "$m" || die "could not pull $m"
 done
 
-# ── put them on the panel (only installed models that config/ai_models.json describes; never touches cloud settings) ──
+# ── put them on the panel (only models that passed the voter exam; never touches cloud settings) ──
 say "switching the installed models on for the panel"
 sudo -u "$USER_NAME" "$REPO/swarmsentinel-env/bin/python3" "$REPO/backend/tools/enable_local_models.py"
+for m in $MODELS; do              # a model the project has not examined takes the exam here (minutes to an hour) and votes if it passes
+  if ! grep -qF "\"model\": \"$m\"" "$REPO/backend/config/ai_exam_results.json"; then
+    say "examining $m: it votes only if it passes"
+    sudo -u "$USER_NAME" "$REPO/swarmsentinel-env/bin/python3" "$REPO/backend/tools/ai_voters.py" add "$m" || true
+  fi
+done
 if systemctl is-active --quiet ssai-agents 2>/dev/null; then systemctl restart ssai-agents; fi
 say "done. Settings, then the Protection level card, shows the level this machine reached."

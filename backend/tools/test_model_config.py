@@ -227,14 +227,14 @@ class HeatCap(unittest.TestCase):
         resp.json.return_value = {"response": "{}"}
         with mock.patch.object(swarm.requests, "post", return_value=resp) as post:
             p.analyze("x")
-            self.assertNotIn("options", post.call_args.kwargs["json"])
+            self.assertEqual(post.call_args.kwargs["json"]["options"], {"temperature": 0})      # the same finding, the same answer
             p.num_thread = 4
             p.analyze("x")
-            self.assertEqual(post.call_args.kwargs["json"]["options"], {"num_thread": 4})
+            self.assertEqual(post.call_args.kwargs["json"]["options"], {"temperature": 0, "num_thread": 4})
             del p.num_thread
             with mock.patch.dict(os.environ, {"OLLAMA_NUM_THREAD": "3"}):
                 p.analyze("x")
-            self.assertEqual(post.call_args.kwargs["json"]["options"], {"num_thread": 3})
+            self.assertEqual(post.call_args.kwargs["json"]["options"], {"temperature": 0, "num_thread": 3})
 
 
 if __name__ == '__main__':

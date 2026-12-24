@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Put every AI model installed on THIS machine's Ollama onto the panel.
+"""Put every AI model installed on THIS machine's Ollama that passed the voter exam onto the panel.
 
     python3 backend/tools/enable_local_models.py                 # asks http://127.0.0.1:11434
     python3 backend/tools/enable_local_models.py --dry-run
     python3 backend/tools/enable_local_models.py --local-only    # also switch every cloud voice OFF (a box with no internet)
 
-A fresh install keeps every local model off the panel until someone has measured it (see docs/consensus-operating-guide.md), so a
-stand-alone machine with models installed would still be judged by the stand-in panel. deploy/local-ai.sh runs this once after it
-installs the models. It only switches ON models that are installed here and already described in config/ai_models.json; it never
-adds a cloud provider, never switches anything off, and can be undone from the dashboard's panel switches.
+A fresh install keeps every local model off the panel, so a stand-alone machine with models installed would still be judged by the
+stand-in panel. deploy/get-models.sh and deploy/local-ai.sh run this after they install the models. It only switches ON models that are
+installed here, described in config/ai_models.json and passed the exam (agents/voters.py; ai_voters.py examines one); it never adds a
+cloud provider, never switches anything off, and can be undone from the dashboard's panel switches.
 """
 import argparse
 import json
@@ -45,10 +45,14 @@ def main(argv=None):
         print(f"no models found at {args.url} (is the ssai-ollama service running?)")
         return 1
     import model_config
-    from agents import ai_swarm_agent                # imported late: it reads the instance folder when loaded
-    chosen, silenced = [], []
+    from agents import ai_swarm_agent, voters                # imported late: it reads the instance folder when loaded
+    chosen, silenced, unfit = [], [], []
     for pid, entry in sorted(model_config.load().items()):
         if entry.get("kind") == "ollama" and model_config.model_of(entry) in have:
+            verdict = voters.standing(pid, model_config.model_of(entry))
+            if verdict["state"] != "passed":
+                unfit.append(f"  {pid}: {'; '.join(verdict['why'])}")
+                continue
             chosen.append(pid)
             if not args.dry_run:
                 ai_swarm_agent.set_provider_enabled(pid, True)
@@ -58,7 +62,10 @@ def main(argv=None):
                 ai_swarm_agent.set_provider_enabled(pid, False)
     verb = "would switch on" if args.dry_run else "switched on"
     print(f"models installed here: {', '.join(sorted(have))}")
-    print(f"{verb}: {', '.join(chosen) if chosen else 'nothing (none of them is described in config/ai_models.json)'}")
+    print(f"{verb}: {', '.join(chosen) if chosen else 'nothing (none of them is described in config/ai_models.json and passed the voter exam)'}")
+    if unfit:
+        print("installed but not switched on (examine one with: backend/tools/ai_voters.py exam ID):")
+        print("\n".join(unfit))
     if silenced:
         print(f"{'would switch' if args.dry_run else 'switched'} off (cloud): {', '.join(silenced)}")
     return 0

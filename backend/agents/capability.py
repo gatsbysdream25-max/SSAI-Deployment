@@ -153,14 +153,12 @@ def _check_panel(f, ram, min_voters, can, cannot) -> int:
 
 
 def _model_advice(ram_gb: float) -> List[str]:
-    """Which local models this much memory can run (one in memory at a time; the second loads when needed). Kept in step with
-    deploy/get-models.sh. Mistral is no longer suggested (2026-12-14): it hedged on nearly everything when measured."""
-    if ram_gb >= 15:
-        return ["gemma4:12b and hermes3, taking turns (about 12 GB of disk); add a free cloud key for the third voice"]
+    """Which local models this much memory can run. Kept in step with deploy/get-models.sh; all of them passed the voter exam."""
     if ram_gb >= RAM_LOCAL_PANEL_GB:
-        return ["hermes3 (about 5 GB of disk); gemma4:12b needs about 15 GB of memory. Use free cloud keys for the other voices"]
+        with_card = "; with an 8 GB graphics card: gemma4:12b, olmo-3:7b-instruct and qwen3.5:4b (about 15 GB)" if ram_gb >= 15 else ""
+        return ["gemma4:e2b, granite4.1:3b and qwen3.5:4b (about 10 GB of disk): a full panel with no cloud key" + with_card]
     if ram_gb >= ONE_SMALL_MODEL_GB:
-        return ["one small model only (3-4 billion parameters); use free cloud keys for the other voices"]
+        return ["one small model, granite4.1:3b (2 GB of disk); use free cloud keys for the other voices"]
     return ["no local models: use free cloud keys for the panel, or run the panel on a bigger hub"]
 
 
@@ -276,8 +274,23 @@ def voting_local(entries: Dict[str, dict], switches: Dict[str, bool], installed:
                   if e.get("kind") == "ollama" and _is_on(pid, e, switches) and str(e.get("model", "")).replace(":latest", "") in have)
 
 
+def _allowed_to_vote(entries: Dict[str, dict]) -> Dict[str, dict]:
+    """Without the models that did not pass the voter exam (voters.py): they are on the machine but do not vote."""
+    try:
+        import sys
+        backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if backend not in sys.path:                    # run by hand as a script: only agents/ is on the path
+            sys.path.insert(0, backend)
+        from agents import voters
+        exams = voters.exams_doc()
+        return {pid: e for pid, e in entries.items() if voters.may_vote(pid, voters.model_config.model_of(e), None, exams)}
+    except Exception:                                  # noqa: BLE001 -- a count for the report, never a reason to fail
+        return entries
+
+
 def _cloud_keys_present() -> List[str]:
     entries, switches = _config_and_switches()
+    entries = _allowed_to_vote(entries)
     return voting_cloud(entries, switches, os.environ)
 
 
@@ -298,6 +311,8 @@ def _voting_local_models(base_url: str) -> List[str]:
     """The local models on that server that would really vote (see voting_local)."""
     entries, switches = _config_and_switches()
     installed = _local_models(base_url)
+    if entries:
+        entries = _allowed_to_vote(entries)
     return voting_local(entries, switches, installed) if entries else installed
 
 

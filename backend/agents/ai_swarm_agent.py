@@ -111,6 +111,7 @@ try:
     import provider_rest
     import usage_caps
     import verifier
+    import voters
     from screenshot_ai import analyze_screenshot_image, screenshot_unavailable_reason, vision_model
     from panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, cap_shares, choose_severity, clamp_confidence,
                              decide_verdict, format_peers, outliers, peer_labels, ttps_and_action, verdict_of, vote_weight_pair)
@@ -126,6 +127,7 @@ except ImportError:                       # imported as agents.ai_swarm_agent by
     from agents import provider_rest
     from agents import usage_caps
     from agents import verifier
+    from agents import voters
     from agents.screenshot_ai import analyze_screenshot_image, screenshot_unavailable_reason, vision_model
     from agents.panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, cap_shares, choose_severity,
                                     clamp_confidence, decide_verdict, format_peers, outliers, peer_labels, ttps_and_action,
@@ -454,7 +456,7 @@ def provider_enabled(name: str, overrides: Optional[Dict[str, bool]] = None) -> 
         overrides = load_provider_overrides()
     if name in overrides:
         return bool(overrides[name])
-    meta = _REGISTRY_BY_ID.get(name)
+    meta = _REGISTRY_BY_ID.get(name) or model_config.get(name)        # a voice added since the registry was built
     return bool(meta["default_on"]) if meta else True
 
 
@@ -710,8 +712,10 @@ def panel_members() -> List[dict]:
     the on/off file only (no network), so the dashboard can show the real panel. Whether each one answers is the
     health check's job, not this list's."""
     overrides, weights, resting = load_provider_overrides(), load_weights(), provider_rest.all_resting()
-    out = []
+    out, exams = [], voters.exams_doc()
     for pid, e in model_config.load().items():
+        if not voters.may_vote(pid, model_config.model_of(e), None, exams):
+            continue
         if not provider_enabled(pid, overrides) or _switched_off(weights.get(pid)) or pid in verifier_ids() or pid in resting:
             continue
         local = e["kind"] == "ollama" and _private_endpoint(model_config.endpoint_of(e))
@@ -734,6 +738,14 @@ def panel_allowed(provider, overrides: Optional[Dict[str, bool]] = None, weights
     weights = load_weights() if weights is None else weights
     if not provider_enabled(provider.name, overrides) or _switched_off(weights.get(provider.name)):
         return False
+    if not voters.provider_may_vote(provider):
+        if ("exam", provider.name) not in _approval_warned:
+            _approval_warned.add(("exam", provider.name))
+            why = voters.standing(provider.name, getattr(provider, "model", ""), getattr(provider, "digest", None))["why"]
+            log.warning(f"AI panel: {provider.name} is switched on but does not vote: {'; '.join(why)} "
+                        f"(Settings, Voting models; or backend/tools/ai_voters.py list)")
+        return False
+    _approval_warned.discard(("exam", provider.name))
     if provider_rest.is_resting(provider.name):          # out of credits or quota: not asked until it answers again
         return False
     if not usage_caps.deployment_allowed(model_config.get(provider.name)):
@@ -756,7 +768,8 @@ def apply_quorum_policy(out: dict, providers: List, panel_mode: str, injection: 
 
     A verdict is DEGRADED (never trusted on its own, never auto-proposed for blocking, shown to a person) when:
       * it came from the stand-in panel (panel_mode "fallback": the normal panel gave no answer at all), or
-      * fewer than MIN_VOTERS models answered, or
+      * fewer than MIN_VOTERS models answered, or they come from fewer than MIN_VOTERS families (two sizes of one model make the
+        same mistakes: voters.family), or
       * fewer local models answered than the rule needs. The need is MIN_LOCAL_VOTERS, but never more than the number of local
         models actually on the panel, so a machine with one local model is not degraded forever; the shortfall is visible in
         quorum["roster_local"].
@@ -773,10 +786,14 @@ def apply_quorum_policy(out: dict, providers: List, panel_mode: str, injection: 
         reasons.append("stand-in panel: the normal panel gave no answer")
     if len(answered) < MIN_VOTERS:
         reasons.append(f"only {len(answered)} of the {MIN_VOTERS} models required answered")
+    families = {voters.provider_family(p) for p in providers if p.name in answered}
+    if len(answered) >= MIN_VOTERS > len(families):
+        reasons.append(f"the models that answered are from only {len(families)} of the {MIN_VOTERS} families required "
+                       f"({', '.join(sorted(families))})")
     if local_answered < need_local:
         reasons.append(f"only {local_answered} of the {need_local} local models required answered")
     q.update(min_voters=MIN_VOTERS, min_local=need_local, local=local_answered, roster_local=len(local_names),
-             local_only=bool(answered) and local_answered == len(answered), panel_mode=panel_mode,
+             local_only=bool(answered) and local_answered == len(answered), panel_mode=panel_mode, families=sorted(families),
              degraded=bool(reasons), degraded_reason="; ".join(reasons), injection=list(injection or []))
     if reasons:
         q["level"] = "Low"
@@ -833,6 +850,12 @@ class AiSwarmAnalyzer:
         _init_providers and used to stay out until a restart. Rebuild the list now and then while any configured provider is
         missing, so it rejoins the panel by itself."""
         now = time.monotonic()
+        stamp, known = voters.stamp(), self.__dict__.get('_voters_stamp')
+        self.__dict__['_voters_stamp'] = stamp
+        if known is not None and stamp != known:              # a voice was added, removed or examined: pick it up now
+            self.__dict__['_last_discovery'] = now
+            self._rebuild_in_background()
+            return
         last = self.__dict__.get('_last_discovery')
         if last is None:
             self.__dict__['_last_discovery'] = now
@@ -848,9 +871,11 @@ class AiSwarmAnalyzer:
         except Exception as exc:                              # noqa: BLE001
             log.warning(f"AI panel: could not read the provider config: {exc}")
             return
-        if not missing:
-            return
+        # A local model is looked at again every time: "ollama pull" may have put a different build under the same name.
+        if missing or any(_is_local_provider(p) for p in self._providers):
+            self._rebuild_in_background()
 
+    def _rebuild_in_background(self) -> None:
         def _run():
             """Background thread body: probe again for providers that are configured but missing from the panel (for
             example a local AI server that was down at start-up) and add any found. It runs off the analysis thread
@@ -861,6 +886,7 @@ class AiSwarmAnalyzer:
                 with self._health_lock:
                     for p in found:
                         self._health.setdefault(p.name, {'last_success': None, 'last_error': None, 'last_error_msg': None})
+                _apply_model_config()                          # names, defaults and focus of voices added since the start
             except Exception as exc:                          # noqa: BLE001 -- discovery must never fail a threat's analysis
                 log.warning(f"AI panel: could not re-check missing providers: {exc}")
 
@@ -1014,11 +1040,13 @@ class AiSwarmAnalyzer:
         """Providers actually in the consensus panel (configured AND switched on)."""
         reserved = verifier_ids()
         resting = provider_rest.all_resting()
-        return sum(1 for p in self._providers if provider_enabled(p.name) and p.name not in reserved and p.name not in resting)
+        return sum(1 for p in self._providers if provider_enabled(p.name) and p.name not in reserved and p.name not in resting
+                   and voters.provider_may_vote(p))
 
     @staticmethod
     def get_provider_registry() -> List[dict]:
         """Return full registry for the setup wizard."""
+        _apply_model_config()                            # another process may have added or removed a voice
         active_ids = set()
         for p_cfg in PROVIDER_REGISTRY:
             env_key = p_cfg.get("env_key")
@@ -1068,17 +1096,19 @@ class AiSwarmAnalyzer:
         result = self._analyze_with(threat_event, primary, weights) if primary else None
         if result is not None:
             result["panel_mode"] = "primary"
+            result, primary = self._call_reserves(threat_event, result, primary, weights, overrides, deadline)
             result = self._challenge_round(threat_event, result, primary, weights, deadline)
             result.pop("_answers", None)
             return apply_quorum_policy(result, primary, "primary", injection)
 
         fallback = [p for p in self._providers
-                    if p.name in self._FALLBACK_PROVIDER_IDS and p not in primary and p.name not in reserved
+                    if (p.name in self._FALLBACK_PROVIDER_IDS or self._may_stand_in(p, weights, overrides))
+                    and p not in primary and p.name not in reserved
                     and not _switched_off(weights.get(p.name))
                     and (_is_local_provider(p) or provider_approval.cloud_allowed(p.name))]
         if injection:
             fallback = [p for p in fallback if _is_local_provider(p)]
-        fallback = self._one_vote_per_model(fallback)
+        fallback = self._one_vote_per_model(fallback)[:3]
         if not fallback:
             return None
         log.warning(f"AI panel: primary panel gave no answer for threat {getattr(threat_event, 'id', '?')}; "
@@ -1090,6 +1120,38 @@ class AiSwarmAnalyzer:
             result["challenge"] = {"ran": False, "why": "stand-in panel"}
             apply_quorum_policy(result, fallback, "fallback", injection)
         return result
+
+    def _may_stand_in(self, provider, weights: dict, overrides: Dict[str, bool]) -> bool:
+        """A local model nobody switched off, not kept for verifying, not weighted out."""
+        return (_is_local_provider(provider) and overrides.get(provider.name) is not False
+                and provider.name not in verifier_ids() and not _switched_off(weights.get(provider.name))
+                and usage_caps.deployment_allowed(model_config.get(provider.name)))
+
+    def _call_reserves(self, threat_event, result: dict, primary: list, weights: dict, overrides: Dict[str, bool],
+                       deadline: Optional[float]):
+        """Too few voters answered: ask installed models that passed the exam (voters.reserves) and count all answers together.
+        Returns (result, everyone asked). The first result stands when there is nobody to ask or too little time."""
+        answers = list(result.get("_answers") or [])
+        names = {a.get("ai") for a in answers}
+        answered = [p for p in primary if p.name in names]
+        missing = MIN_VOTERS - len({voters.provider_family(p) for p in answered})
+        if missing <= 0 or (deadline is not None and deadline - time.monotonic() < _ANALYSIS_TIMEOUT / 2):
+            return result, primary
+        try:
+            extra = self._one_vote_per_model(voters.reserves(self._providers, primary, answered,
+                                                             lambda p: self._may_stand_in(p, weights, overrides)))[:missing]
+            more = self._analyze_with(threat_event, extra, weights) if extra else None
+            if more is None:
+                return result, primary
+            everyone = primary + extra
+            joined = self._consensus(answers + list(more.get("_answers") or []), weights=weights, panel=[p.name for p in everyone])
+            joined["models"] = {**(result.get("models") or {}), **(more.get("models") or {})}
+            joined.update(panel_mode="primary", reserves=[p.name for p in extra],
+                          _answers=answers + list(more.get("_answers") or []))
+            return joined, everyone
+        except Exception as exc:                                    # noqa: BLE001 -- the first answers stand
+            log_degraded("could not ask the stand-in voters; the first answers stand", exc)
+            return result, primary
 
     def _one_vote_per_model(self, providers: List) -> List:
         """`providers` with every (server, model) asked once (see unique_voices). Each skipped pair is logged once, not on
@@ -1172,6 +1234,8 @@ class AiSwarmAnalyzer:
                    for a in answers if a.get("ai") in revised and str(a.get("verdict")).lower() != str(revised[a["ai"]].get("verdict")).lower()]
         after = self._consensus(now_answers, weights=weights, panel=[p.name for p in providers])
         after["models"], after["panel_mode"] = first.get("models"), first.get("panel_mode")
+        if first.get("reserves"):
+            after["reserves"] = first["reserves"]
         after["_answers"] = now_answers
         after["challenge"] = {"ran": True, "asked": len(jobs), "answered": len(second), "changed": changed,
                               "before": {"verdict": first["consensus_verdict"], "confidence": first["confidence"]},

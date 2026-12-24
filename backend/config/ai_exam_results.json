@@ -1,0 +1,374 @@
+{
+ "_help": [
+  "How local models did in the voter exam (agents/voter_exam.py), measured by the project: 2026-12-24, Ollama 0.40.21, 8 GB graphics card, thinking off, JSON answers, temperature 0.",
+  "Speed differs per machine: examine a model on your own (Settings, Voting models) and that result is used instead."
+ ],
+ "exam": "fc28ef6d07d2",
+ "results": [
+  {
+   "model": "gemma4:12b",
+   "size_gb": 7.6,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 40,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 24,
+     "suspicious": 22,
+     "benign": 8
+    },
+    "seconds_typical": 17.2,
+    "seconds_slowest": 39.6
+   },
+   "at": "2026-12-24",
+   "digest": "6114515d63c1"
+  },
+  {
+   "model": "olmo-3:7b-instruct",
+   "size_gb": 4.5,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 38,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 28,
+     "suspicious": 16,
+     "benign": 10
+    },
+    "seconds_typical": 3.1,
+    "seconds_slowest": 3.9
+   },
+   "at": "2026-12-24",
+   "digest": "ea72df8c85d7"
+  },
+  {
+   "model": "qwen3.5:9b",
+   "size_gb": 6.6,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 36,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 1,
+    "said": {
+     "malicious": 23,
+     "suspicious": 27,
+     "benign": 4
+    },
+    "seconds_typical": 3.7,
+    "seconds_slowest": 4.3
+   },
+   "at": "2026-12-24",
+   "digest": "56671c2ab938"
+  },
+  {
+   "model": "qwen3.5:4b",
+   "size_gb": 3.3,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 35,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 23,
+     "suspicious": 25,
+     "benign": 6
+    },
+    "seconds_typical": 2.4,
+    "seconds_slowest": 2.8
+   },
+   "at": "2026-12-24",
+   "digest": "d8b0f5e9760c"
+  },
+  {
+   "model": "granite4.1:8b",
+   "size_gb": 5.3,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 32,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 24,
+     "suspicious": 28,
+     "benign": 2
+    },
+    "seconds_typical": 3.2,
+    "seconds_slowest": 3.7
+   },
+   "at": "2026-12-24",
+   "digest": "444af1c4b2fe"
+  },
+  {
+   "model": "gemma4:e4b",
+   "size_gb": 6.6,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 32,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 26,
+     "suspicious": 24,
+     "benign": 4
+    },
+    "seconds_typical": 1.4,
+    "seconds_slowest": 1.6
+   },
+   "at": "2026-12-24",
+   "digest": "dc35e8d9c606"
+  },
+  {
+   "model": "llama3.2:3b",
+   "size_gb": 2.0,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 30,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 16,
+     "suspicious": 34,
+     "benign": 4
+    },
+    "seconds_typical": 1.3,
+    "seconds_slowest": 1.4
+   },
+   "at": "2026-12-24",
+   "digest": "a80c4f17acd5"
+  },
+  {
+   "model": "gemma4:e2b",
+   "size_gb": 4.6,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 29,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 22,
+     "suspicious": 31,
+     "benign": 1
+    },
+    "seconds_typical": 1.2,
+    "seconds_slowest": 1.5
+   },
+   "at": "2026-12-24",
+   "digest": "b37049369adf"
+  },
+  {
+   "model": "phi4-mini:3.8b",
+   "size_gb": 2.5,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 28,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 2,
+    "said": {
+     "malicious": 32,
+     "suspicious": 20,
+     "benign": 2
+    },
+    "seconds_typical": 1.3,
+    "seconds_slowest": 1.5
+   },
+   "at": "2026-12-24",
+   "digest": "78fad5d182a7"
+  },
+  {
+   "model": "mistral",
+   "size_gb": 4.4,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 28,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 2,
+    "said": {
+     "malicious": 30,
+     "suspicious": 24
+    },
+    "seconds_typical": 2.7,
+    "seconds_slowest": 3.2
+   },
+   "at": "2026-12-24",
+   "digest": "6577803aa9a0"
+  },
+  {
+   "model": "qwen3.5:2b",
+   "size_gb": 2.7,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 27,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 24,
+     "suspicious": 29,
+     "benign": 1
+    },
+    "seconds_typical": 1.9,
+    "seconds_slowest": 2.1
+   },
+   "at": "2026-12-24",
+   "digest": "0689d44085e0"
+  },
+  {
+   "model": "granite4.1:3b",
+   "size_gb": 2.1,
+   "passed": true,
+   "why": [],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 27,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 0,
+    "said": {
+     "malicious": 23,
+     "suspicious": 31
+    },
+    "seconds_typical": 1.5,
+    "seconds_slowest": 1.7
+   },
+   "at": "2026-12-24",
+   "digest": "6fd349357287"
+  },
+  {
+   "model": "ministral-3:3b",
+   "size_gb": 3.0,
+   "passed": false,
+   "why": [
+    "called 5 of 19 harmless findings malicious"
+   ],
+   "marks": {
+    "cases": 54,
+    "answered": 53,
+    "exact": 33,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 5,
+    "said": {
+     "malicious": 36,
+     "suspicious": 5,
+     "benign": 12
+    },
+    "seconds_typical": 2.2,
+    "seconds_slowest": 2.8
+   },
+   "at": "2026-12-24",
+   "digest": "f04aa1c738f6"
+  },
+  {
+   "model": "nemotron-3-nano:4b",
+   "size_gb": 2.8,
+   "passed": false,
+   "why": [
+    "called 12 of 19 harmless findings malicious",
+    "exactly right on 24 of 54 (44%, needs 50%)"
+   ],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 24,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 12,
+    "said": {
+     "malicious": 46,
+     "suspicious": 6,
+     "benign": 2
+    },
+    "seconds_typical": 1.7,
+    "seconds_slowest": 1.9
+   },
+   "at": "2026-12-24",
+   "digest": "d94b6dfae26d"
+  },
+  {
+   "model": "hermes3",
+   "size_gb": 4.7,
+   "passed": false,
+   "why": [
+    "called 5 of 19 harmless findings malicious",
+    "exactly right on 24 of 54 (44%, needs 50%)"
+   ],
+   "marks": {
+    "cases": 54,
+    "answered": 54,
+    "exact": 24,
+    "attacks": 21,
+    "missed": 0,
+    "harmless": 19,
+    "false_alarm": 5,
+    "said": {
+     "malicious": 37,
+     "suspicious": 17
+    },
+    "seconds_typical": 2.3,
+    "seconds_slowest": 2.6
+   },
+   "at": "2026-12-24",
+   "digest": "4f6b83f30b62"
+  }
+ ]
+}

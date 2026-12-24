@@ -68,6 +68,8 @@ Two programs run on the main machine (the **hub**): the **web app** (dashboard +
 | `local_evidence.py` | Decides *verified / partial / unverified* from this network's own records (feed hit, second detector, repeat sightings) |
 | `injection_guard.py` | Spots evidence text that tries to give the AI instructions |
 | `verifier.py` | A model from a different maker double-checks the verdict |
+| `../model_family.py` | Which maker's base model is behind a model name: one table for the panel, the independent check and automatic actions |
+| `voters.py`, `voter_exam.py` | Which models may vote: adding, examining and removing them, families, stand-ins (`tools/ai_voters.py`, Settings) |
 | `recall.py` | Reuses an earlier verdict for the same indicator instead of asking again |
 | `provider_errors.py`, `provider_check.py` | Plain-English reasons a model call failed; a health table of every provider |
 | `model_config.py` | One place that says which model each provider uses (`backend/config/ai_models.json`) |

@@ -17,7 +17,7 @@ You can open the **incident report** for any finding (`/api/threats/<id>/report`
 
 ## What "degraded" means
 
-A verdict is **degraded** when fewer than 3 models answered (and at least 2 of them local, where the panel has two local models), when only the stand-in panel answered, or when the evidence tried to instruct the AI. A degraded verdict is shown as such, is never proposed for blocking, and waits for a person.
+A verdict is **degraded** when fewer than 3 models answered, when they come from fewer than 3 model families (and at least 2 of them local, where the panel has two local models), when only the stand-in panel answered, or when the evidence tried to instruct the AI. A degraded verdict is shown as such, is never proposed for blocking, and waits for a person.
 
 ## What the AI column says before there is a verdict
 
@@ -39,7 +39,50 @@ at once and does not count. The ceiling also caps paid API calls in a burst.
 
 A signed-in person can grant SSAI one narrow permission, for example *block a known-bad domain, for findings of type `malicious-domain` rated low or medium, at most 5 an hour, for 30 days, each block undone after 12 hours.* Nothing is granted by default. The limits are enforced by the software and no number of agreeing models can override them: no degraded verdicts, no unverified verdicts, no internal addresses, no high or critical findings, no use after it expires or is revoked. Every automatic action is written to the audit log first. Revoke any permission at any time.
 
-## Adding AI voices
+## Voting models: adding, checking and removing them
+
+**Settings, Voting models** shows who votes and why. The same from a terminal, as the account SwarmSentinel runs as:
+
+```bash
+backend/tools/ai_voters.py list
+backend/tools/ai_voters.py add granite4.1:3b        # download, examine, and give it a vote if it passes
+backend/tools/ai_voters.py exam ollama-gemma4       # again, for example after "ollama pull"
+backend/tools/ai_voters.py remove ollama-mistral    # off the panel; its files stay in Ollama
+```
+
+Changes count within seconds; nothing is restarted. When a new model comes out, type its name from ollama.com/library.
+
+**The exam.** 54 made-up findings with known answers (21 attacks, 19 harmless, 14 unclear), asked with the panel's own prompt. To pass:
+
+| Rule | Limit |
+|---|---|
+| Usable answers | at least 90% |
+| Attacks called benign | at most 1 of 21 |
+| Harmless findings called malicious | at most 3 of 19 |
+| Exactly right | at least 50% (always answering "malicious" gets 39%) |
+| Speed on this machine | 9 of 10 answers within 100 seconds |
+
+- **Not passed: no vote**, even when switched on. *Allow anyway* overrides that for one model; the card says so.
+- **A different build** under the same name (after `ollama pull`) has to pass again, if it was examined on this machine.
+- **Models the project measured** (`backend/config/ai_exam_results.json`) need no exam here. Their speed was measured on a
+  graphics card, so press *Examine* once if your hub is slow: this machine's own result always wins.
+- **Voices that were on the panel before the exam existed** and have no result keep their vote, and are shown as not examined.
+- A cloud model can be examined too: 54 requests, about 6 minutes. A paid one charges for them.
+
+**Families.** Two sizes of one model, or two models built on the same base (Hermes on Llama), make the same mistakes. All of them
+vote, but they count as one towards the 3 a full verdict needs. The list is in
+`backend/model_family.py`.
+
+**Stand-ins.** When too few voters answer, installed models that passed but are not on the panel are asked, unless a person
+switched them off. They are listed under `reserves` in the verdict. A model that did not pass is never used to make up the number.
+
+**What the exam does not show.** The findings are invented and few, so a few points of difference between two models mean little. The
+three small models the installer picks agree with the expected answer on 30 of 54 as a panel, the set for a graphics card on 39: none
+of them called an attack benign or a harmless finding malicious.
+Small models rarely call a harmless finding *benign*: most say *suspicious*, which sends it to a person. They seldom dismiss
+anything by themselves.
+
+## Adding a cloud voice
 
 Add a provider in `config/ai_models.json` (or your `instance/ai_models.json`), set `default_on: false`, and give it a key through your `.env` or, if you like, the operating system's key vault (`key_ref`). Set `daily_request_cap` and `monthly_spend_cap_usd`; when a cap is reached the voice sits out. To decide whether it should vote at all, run a benchmark and then `python backend/tools/ablation.py RUN.json --candidate NAME`: it earns a vote only if the panel does better with it, repeatedly, without missing more real threats. A key that works proves it connects, not that it is good.
 

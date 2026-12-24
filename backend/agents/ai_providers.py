@@ -143,7 +143,10 @@ class _OllamaProvider:
     def analyze(self, prompt: str) -> str:
         """Send the prompt to the local Ollama server and return its text reply. Optional settings (CPU thread cap, JSON
         mode, reasoning off) come from the model config or environment variables."""
-        body = {"model": self.model, "prompt": prompt, "stream": False, "keep_alive": model_config.ollama_keep_alive()}
+        body = {"model": self.model, "prompt": prompt, "stream": False, "keep_alive": model_config.ollama_keep_alive(),
+                # The most likely answer, not a drawn one: the same finding gets the same verdict, and the voter exam measures what
+                # really votes (2026-12-24: one model scored 24 and then 29 of 54 on the same questions).
+                "options": {"temperature": 0}}
         # Heat cap: fewer CPU threads runs cooler and slower. Per model via "num_thread" in the model config, or for
         # every local call via the OLLAMA_NUM_THREAD environment variable.
         try:
@@ -151,7 +154,7 @@ class _OllamaProvider:
         except ValueError:
             threads = 0
         if threads > 0:
-            body["options"] = {"num_thread": threads}
+            body["options"]["num_thread"] = threads
         if getattr(self, "json_mode", os.environ.get("OLLAMA_JSON_MODE", "0") == "1"):
             body["format"] = "json"
         # Reasoning models (Qwen3, DeepSeek-R1...) think at length before answering, far past the local timeout on CPU.
@@ -184,9 +187,11 @@ class _OllamaModelProvider(_OllamaProvider):
         try:
             r = requests.get(f"{self.base_url}/api/tags", timeout=3)
             r.raise_for_status()
-            names = [m.get("name", "") for m in r.json().get("models", [])]
-            if installed_name(model, names) is not None:
+            digests = {m.get("name", ""): m.get("digest") for m in r.json().get("models", [])}
+            found = installed_name(model, list(digests))
+            if found is not None:
                 self.available = True
+                self.digest = digests.get(found)              # the exact build, so an exam result is not used for another one
             else:
                 self.problem = f"model '{model}' is not installed on {self.base_url} (run: ollama pull {model})"
         except Exception as exc:
@@ -356,6 +361,8 @@ def _build_provider(pid: str, e: dict):
             p.num_thread = e["num_thread"]
         if e.get("think") is False:
             p.think = False
+        if e.get("json_mode"):
+            p.json_mode = True
         return p
     if kind == "huggingface":
         return _HuggingFaceProvider()

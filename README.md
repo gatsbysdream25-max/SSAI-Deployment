@@ -129,15 +129,16 @@ More: [deploy/README.md](deploy/README.md) (nodes, updates, uninstall), [docs/po
 Every model choice lives in `backend/config/ai_models.json`; a deployment's own changes go in `backend/instance/ai_models.json`
 and survive updates.
 
-- **Local models** (Ollama on your own network) see the real evidence and cost nothing per call. On a machine with 15 GB of
-  memory or more the installer adds `gemma4:12b` (best local model measured: F1 96.4 on 80 indicators, 2026-10-15) and
-  `hermes3`; with 8 to 15 GB, `hermes3`.
+- **Local models** (Ollama on your own network) see the real evidence and cost nothing per call. The installer adds three small ones
+  from three makers, sized to the machine (such as Google Gemma, IBM Granite and Alibaba Qwen), so a full verdict needs no cloud key.
 - **Cloud models** get only the sanitized copy. Groq (free tier) is on by default once its key is added on `/setup`.
   Gemini, OpenAI, Anthropic, Grok, Kimi and others are listed but off until a key is added and someone switches them on.
   The rule is to benchmark a model before it gets a vote (below).
-- A full verdict needs **3 answering models**. Two local models plus a free Groq key is the usual way there.
-- A model earns a vote by measurement, not by brand: `backend/tools/ai_benchmark.py`, then
-  `backend/tools/ablation.py RUN.json --candidate NAME`. Paid voices have daily request and monthly spend caps.
+- A full verdict needs **3 answering models from 3 different makers**. When one is silent, an installed stand-in that passed the exam
+  is asked instead.
+- **A vote is earned, not given.** Each model takes an exam of 54 labelled findings and votes only if it passes. Add a new model, examine
+  it again or remove it in Settings, Voting models, or with `backend/tools/ai_voters.py`; no restart. Paid voices have daily request and
+  monthly spend caps. How it works, and what the exam does not show: [docs/consensus-operating-guide.md](docs/consensus-operating-guide.md).
 
 ## API
 

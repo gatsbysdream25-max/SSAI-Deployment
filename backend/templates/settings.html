@@ -176,6 +176,23 @@
     <div class="auto-log-wrap" id="auto-log"></div>
   </div>
 
+  <div class="section-title" style="margin-top:34px">Voting models — which AI models decide about findings. A model takes a short exam of labelled findings first and votes only if it passes. Add a new one, examine it again, or remove it at any time: changes count within seconds, no restart.</div>
+  <style>
+    #voters-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    #voters-table th, #voters-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #ffffff14; vertical-align: top; overflow-wrap: anywhere; }
+    .voters-wrap { overflow-x: auto; }
+    #voters-table .save-btn { margin: 0 4px 4px 0; padding: 4px 10px; font-size: 11px; }
+  </style>
+  <div class="agent-card">
+    <div id="voters-summary" class="hint">Loading…</div>
+    <div id="voters-job"></div>
+    <div class="voters-wrap" id="voters-list"></div>
+    <div class="field-row" style="margin-top:12px"><label for="voter-model">Add a model</label>
+      <input type="text" id="voter-model" placeholder="a name from ollama.com/library, e.g. granite4.1:3b" autocomplete="off">
+      <button class="save-btn" data-on-click="addVoter">Download and examine</button></div>
+    <div id="voters-suggest" class="hint" style="margin-top:8px"></div>
+  </div>
+
   <div class="section-title" style="margin-top:34px">AI models and API keys — every voice that can join the panel: switch it on or off, paste or replace its key. A model that runs out of credits or free quota rests by itself and returns when it answers again; your on/off choice is never changed for you.</div>
   <style>
     /* Four models per row on a wide screen so the whole list fits without scrolling; fewer as the screen narrows. */
@@ -509,6 +526,79 @@ async function saveRouting() {
 }
 
 let models = [];
+let votersTimer = null;
+const GB = n => (n / 1e9).toFixed(1) + ' GB';
+
+function voterJobText(j) {
+  if (!j) return '';
+  const who = `<b>${escH(j.model || j.id)}</b>`;
+  if (j.stage === 'waiting') return `${who}: starting…`;
+  if (j.stage === 'downloading') return `${who}: downloading${j.total ? ` (${GB(j.done || 0)} of ${GB(j.total)})` : '…'}`;
+  if (j.stage === 'examining') return `${who}: question ${Number(j.done)} of ${Number(j.total)}`;
+  if (j.stage === 'passed') return `${who} passed the exam and votes now.`;
+  if (j.stage === 'failed') return `${who} did not pass, so it does not vote: ${escH(j.detail)}`;
+  return `${who}: not finished. ${escH(j.detail || '')}`;
+}
+
+function voterState(v) {
+  if (v.votes) return v.allowed ? '✅ votes (you allowed it)' : '✅ votes';
+  if (v.on && !v.set_up) return '⚪ on, but no key';
+  if (v.on && (v.state !== 'passed')) return '⛔ on, but does not vote';
+  return v.on ? '⚪ on, not available' : '⚪ off';
+}
+
+function voterRow(v) {
+  const btn = (fn, args, text) => `<button class="save-btn" data-on-click="${fn}" data-args="${escH(JSON.stringify(args))}">${text}</button>`;
+  const exam = { passed: 'passed', failed: 'did not pass', changed: 'examine again', unexamined: 'not examined' }[v.state];
+  const marks = v.exact ? `${escH(v.exact)} exactly right, ${Number(v.missed)} attacks missed, ${Number(v.false_alarm)} false alarms, about ${escH(v.seconds)} s each (measured by ${escH(v.source)})` : '';
+  return `<tr><td>${escH(v.name)}<div class="hint">${escH(v.model)} · ${v.local ? 'local' : 'cloud'} · ${escH(v.family)}</div></td>
+    <td>${voterState(v)}</td><td>${exam}<div class="hint">${marks}${v.why.length && v.state !== 'unexamined' ? `<br>${escH(v.why.join('; '))}` : ''}</div></td>
+    <td>${btn('toggleModel', [v.id, !v.on], v.on ? 'Switch off' : 'Switch on')}${btn('examVoter', [v.id, v.local], 'Examine')}${v.state === 'failed' || v.state === 'changed' || v.allowed ? btn('allowVoter', [v.id, !v.allowed], v.allowed ? 'Stop allowing' : 'Allow anyway') : ''}${v.removable ? btn('removeVoter', [v.id], 'Remove') : ''}</td></tr>`;
+}
+
+async function loadVoters() {
+  clearTimeout(votersTimer);
+  let o;
+  try { o = await nodeCall('GET', '/api/settings/voters'); }
+  catch (e) { document.getElementById('voters-summary').textContent = 'Could not load the voting models: ' + e.message; return; }
+  const enough = o.families.length >= o.needed;
+  document.getElementById('voters-summary').innerHTML = `${enough ? '✅' : '⚠️'} <b>${o.voting}</b> ${o.voting === 1 ? 'model votes' : 'models vote'}, from ${o.families.length} different famil${o.families.length === 1 ? 'y' : 'ies'}${o.families.length ? ' (' + escH(o.families.join(', ')) + ')' : ''}. A full verdict needs ${o.needed}; two sizes of one model count once.${enough ? '' : ' Until then verdicts are marked "degraded" and go to a person.'}`;
+  document.getElementById('voters-job').innerHTML = o.job ? `<div class="hint" role="status" style="margin:8px 0">${voterJobText(o.job)}</div>` : '';
+  const shown = o.voices.filter(v => v.set_up || v.on);
+  shown.sort((a, b) => b.votes - a.votes || b.on - a.on);
+  document.getElementById('voters-list').innerHTML = `<table id="voters-table"><tr><th>Model</th><th>Panel</th><th>Exam</th><th></th></tr>${shown.map(voterRow).join('')}</table>`;
+  document.getElementById('voters-suggest').innerHTML = o.suggestions.length ? 'Passed the exam and could be added: ' + o.suggestions.slice(0, 5).map(s =>
+    `<button class="save-btn" data-on-click="suggestVoter" data-args="${escH(JSON.stringify([s.model]))}">${escH(s.model)}</button> ${escH(s.size_gb)} GB, ${escH(s.exact)}`).join(' · ') : '';
+  if (o.job && ['waiting', 'downloading', 'examining'].includes(o.job.stage)) votersTimer = setTimeout(loadVoters, 3000);
+}
+
+async function changeVoter(body, done) {
+  try { await nodeCall('POST', '/api/settings/voters', body); showToast(done, true); }
+  catch (e) { showToast('Not done: ' + e.message, false); }
+  loadVoters();
+  loadModels();
+}
+
+function suggestVoter(model) { document.getElementById('voter-model').value = model; addVoter(); }
+function addVoter() {
+  const model = document.getElementById('voter-model').value.trim();
+  if (!model) { showToast('Type a model name first', false); return; }
+  if (!confirm(`Download ${model} to this hub (usually 1 to 10 GB) and examine it? It votes only if it passes.`)) return;
+  changeVoter({ action: 'add', model }, `${model}: started`);
+}
+function examVoter(id, local) {
+  if (!local && !confirm(`Examine ${id}? This sends it 54 made-up findings (nothing about your network). A paid model charges for them.`)) return;
+  changeVoter({ action: 'exam', id }, `${id}: exam started`);
+}
+function removeVoter(id) {
+  if (!confirm(`Remove ${id} from the panel? Its files stay on disk; add it again at any time.`)) return;
+  changeVoter({ action: 'remove', id }, `${id} removed`);
+}
+function allowVoter(id, yes) {
+  if (yes && !confirm(`Let ${id} vote although it did not pass? It can make verdicts worse.`)) return;
+  changeVoter({ action: yes ? 'allow' : 'disallow', id }, yes ? `${id} may vote` : `${id} needs to pass again`);
+}
+
 async function loadModels() {
   const res = await fetch('/api/setup/providers');
   if (!res.ok) { document.getElementById('model-list').innerHTML = '<div class="hint">Could not load the model list.</div>'; return; }
@@ -546,6 +636,7 @@ async function toggleModel(id, enabled) {
       showToast(`${id} ${enabled ? 'switched on' : 'switched off'}`, true);
     }
     loadModels();
+    loadVoters();
   } catch (e) { showToast('Could not change ' + id + ': ' + e.message, false); }
 }
 
@@ -908,13 +999,14 @@ loadMicrosoft();
 loadUpdateToken();
 loadAgents();
 loadModels();
+loadVoters();
 loadAuto();
 loadAutoLog();
 loadPreflight();
 loadAlerts();
 SSAI.register({ ackAlert, addMachine, pickHubAddress, copyText, autoKeep, autoTerminate, autoUndo, changePassword, clearMicrosoft, clearUpdateToken, deleteNode, engageBreakGlass,
                 loadAutoLog, recheckModel, releaseBreakGlass,
-                revokeNode, saveMicrosoft, saveModelKey, saveRouting, saveUpdateToken, sendTestAlert, setAutoDry, setAutoHours,
+                addVoter, allowVoter, examVoter, removeVoter, suggestVoter, revokeNode, saveMicrosoft, saveModelKey, saveRouting, saveUpdateToken, sendTestAlert, setAutoDry, setAutoHours,
                 setAutoMaster, setAutoStandard, signOut, toggleAgent, toggleAutoAction, toggleConsensusPause, toggleModel });
 loadNodes();
 </script>

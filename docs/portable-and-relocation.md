@@ -14,7 +14,7 @@ Two ways, depending on what you can carry.
 Build it once, on a machine like the target (same CPU type, same Ubuntu release):
 
 ```
-deploy/make-usb-kit.sh /media/usb --models gemma4:12b,hermes3
+deploy/make-usb-kit.sh /media/usb --models gemma4:e2b,granite4.1:3b,qwen3.5:4b
 ```
 
 It packs the committed code only (no keys, databases or settings), the Python packages, and the local AI models you name. On the target:

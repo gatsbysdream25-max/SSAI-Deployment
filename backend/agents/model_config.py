@@ -93,6 +93,9 @@ def _clean(pid: str, raw: dict) -> Optional[dict]:
         e["allowed_deployments"] = [str(x).strip().lower() for x in raw["allowed_deployments"] if str(x).strip()][:20]
     if raw.get("think") is False:
         e["think"] = False                                     # local reasoning models: skip the long hidden thinking pass
+    for flag in ("json_mode", "needs_exam"):                   # answers forced into JSON; no vote until it passed (voters.py)
+        if raw.get(flag) is True:
+            e[flag] = True
     e["id"] = pid
     e.setdefault("tier", "free")
     return e

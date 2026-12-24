@@ -6,7 +6,7 @@
     "key_env names the environment variable (.env) holding the API key; keys never go in this file.",
     "model_env / endpoint_env: optional environment variables that override model / endpoint (kept so old .env files keep working).",
     "default_on: part of the consensus panel as soon as it is usable. Providers not yet measured with tools/ai_benchmark.py stay off.",
-    "Add a local voice: copy an ollama entry, change its id and model, then run `ollama pull <model>` on the machine at \"endpoint\"."
+    "Add a local voice: Settings, Voting models (or backend/tools/ai_voters.py add <model>). It is downloaded, examined, and votes if it passes."
   ],
   "providers": {
     "groq": {
@@ -23,27 +23,55 @@
     },
     "ollama-mistral": {
       "kind": "ollama", "model": "mistral", "endpoint": "http://localhost:11434",
+      "think": false, "json_mode": true,
       "name": "Mistral 7B (local)", "specialty": "Local Threat Intel", "icon": "🏠",
       "tier": "local", "verified": true, "default_on": false,
-      "notes": "4.4GB. Measured 2026-09-19: hedges on nearly everything (strict recall 20%). Keep off until weighted or replaced by a better local model."
+      "notes": "4.4GB. Measured 2026-09-19: hedged on nearly everything (strict recall 20%). Passes the voter exam since its answers are forced into JSON, but never calls anything benign: smaller models do better."
     },
     "ollama-hermes3": {
       "kind": "ollama", "model": "hermes3", "endpoint": "http://localhost:11434",
+      "think": false, "json_mode": true,
       "name": "Hermes 3 8B (local)", "specialty": "Local Threat Intel", "icon": "🏠",
       "tier": "local", "verified": false, "default_on": false,
-      "notes": "Lighter machines (4.7GB). Measured 80% accuracy / 30% false positives, 40s per answer on CPU; 2026-10-15 (80 indicators): high recall, 32.5% false positives. A second voice, not a lead one."
+      "notes": "Lighter machines (4.7GB). Measured 80% accuracy / 30% false positives, 40s per answer on CPU; 2026-10-15 (80 indicators): high recall, 32.5% false positives. Did not pass the voter exam (2026-12-24): it does not vote."
     },
     "ollama-phi4": {
       "kind": "ollama", "model": "phi4:14b", "endpoint": "http://localhost:11434",
+      "think": false, "json_mode": true,
       "name": "Phi-4 14B (local)", "specialty": "Local Threat Intel", "icon": "🏠",
       "tier": "local", "verified": false, "default_on": false,
       "notes": "About 9GB download. Not benchmarked yet: run tools/ai_benchmark.py before turning it on."
     },
     "ollama-gemma4": {
       "kind": "ollama", "model": "gemma4:12b", "endpoint": "http://localhost:11434",
+      "think": false, "json_mode": true,
       "name": "Gemma 4 12B (local)", "specialty": "Local Threat Intel", "icon": "🏠",
       "tier": "local", "verified": true, "default_on": false,
-      "notes": "About 7.6GB download. Measured 2026-10-15 (80 indicators): F1 96.4, the best local model tested, about 97s per answer on CPU. deploy/get-models.sh picks it on machines with 15GB+ memory."
+      "notes": "About 7.6GB download. Measured 2026-10-15 (80 indicators): F1 96.4, the best local model tested, about 97s per answer on CPU. Best score in the voter exam (2026-12-24). deploy/get-models.sh picks it on machines with 15GB+ memory and an 8GB graphics card."
+    },
+    "ollama-granite4-1-3b": {
+      "kind": "ollama", "model": "granite4.1:3b", "endpoint": "http://localhost:11434",
+      "name": "Granite 4.1 3B (local)", "specialty": "General Cybersecurity", "icon": "🏠",
+      "tier": "local", "verified": true, "default_on": false, "think": false, "json_mode": true,
+      "notes": "IBM, Apache 2.0, 2.1GB. The smallest model that passed the voter exam. Picked by deploy/get-models.sh."
+    },
+    "ollama-qwen3-5-4b": {
+      "kind": "ollama", "model": "qwen3.5:4b", "endpoint": "http://localhost:11434",
+      "name": "Qwen 3.5 4B (local)", "specialty": "General Cybersecurity", "icon": "🏠",
+      "tier": "local", "verified": true, "default_on": false, "think": false, "json_mode": true,
+      "notes": "Alibaba, Apache 2.0, 3.3GB. Passed the voter exam. Picked by deploy/get-models.sh."
+    },
+    "ollama-gemma4-e2b": {
+      "kind": "ollama", "model": "gemma4:e2b", "endpoint": "http://localhost:11434",
+      "name": "Gemma 4 E2B (local)", "specialty": "General Cybersecurity", "icon": "🏠",
+      "tier": "local", "verified": true, "default_on": false, "think": false, "json_mode": true,
+      "notes": "Google, Apache 2.0, 4.6GB. Passed the voter exam. Picked by deploy/get-models.sh. Also reads screenshots (SSAI_VISION_PROVIDER=ollama-gemma4-e2b)."
+    },
+    "ollama-olmo-3-7b-instruct": {
+      "kind": "ollama", "model": "olmo-3:7b-instruct", "endpoint": "http://localhost:11434",
+      "name": "OLMo 3 7B (local)", "specialty": "General Cybersecurity", "icon": "🏠",
+      "tier": "local", "verified": true, "default_on": false, "think": false, "json_mode": true,
+      "notes": "Allen Institute for AI, Apache 2.0, 4.5GB. Passed the voter exam with the best score of the small models. Slow without a graphics card, so deploy/get-models.sh picks it only with one."
     },
     "openrouter": {
       "kind": "openai", "model": "qwen/qwen3.8-27b", "endpoint": "https://openrouter.ai/api/v1",

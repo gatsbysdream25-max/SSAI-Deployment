@@ -80,7 +80,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(verifier.family_of('openrouter', 'openai/o3-mini'), 'openai')
         self.assertEqual(verifier.family_of('openrouter', 'o1'), 'openai')
         self.assertEqual(verifier.family_of('cf', '@cf/meta/llama-3.1-8b-instruct'), 'meta')
-        self.assertEqual(verifier.family_of('local-x', 'falcon3:10b'), 'local-x')    # no maker known: its own name
+        self.assertEqual(verifier.family_of('local-x', 'mystery3:10b'), 'local-x')    # no maker known: its own name
         self.assertEqual(verifier.family_of('grok', 'grok-4'), 'xai')
 
     def test_the_comparison(self):

@@ -29,7 +29,7 @@ except ImportError:                       # imported as agents.lineage by the we
     from agents import model_config
 
 # Installation override files whose contents are snapshotted for rollback (no secrets live in these: keys are in .env).
-SNAPSHOT_FILES = ("ai_models.json", "ai_weights.json", "ai_providers.json")
+SNAPSHOT_FILES = ("ai_models.json", "ai_weights.json", "ai_providers.json", "ai_exams.json")
 
 
 def _instance_dir() -> str:

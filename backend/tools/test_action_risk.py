@@ -112,24 +112,24 @@ class Table(unittest.TestCase):
 
 class Families(unittest.TestCase):
     def test_model_names_map_to_families(self):
-        cases = {'llama3': 'meta-llama', 'hermes3': 'meta-llama', 'meta-llama/Llama-3.1-8B-Instruct': 'meta-llama',
-                 'llama3.1-8b': 'meta-llama', 'mistral': 'mistral', 'mistral-small-latest': 'mistral', 'gemma4:12b': 'google',
-                 'gemini-3.6-flash': 'google', 'phi4:14b': 'microsoft-phi', 'qwen/qwen3.8-27b': 'qwen',
+        cases = {'llama3': 'meta', 'hermes3': 'meta', 'meta-llama/Llama-3.1-8B-Instruct': 'meta',
+                 'llama3.1-8b': 'meta', 'mistral': 'mistral', 'mistral-small-latest': 'mistral', 'gemma4:12b': 'google',
+                 'gemini-3.6-flash': 'google', 'phi4:14b': 'microsoft', 'qwen/qwen3.8-27b': 'alibaba',
                  'openai/gpt-oss-20b': 'openai', 'gpt-4.1-mini': 'openai', 'claude-haiku-4-5-20251001': 'anthropic',
                  'grok-beta': 'xai', 'kimi-k2.6': 'moonshot', 'something-else': None, '': None, None: None}
         for model, fam in cases.items():
             self.assertEqual(R.family_of(model), fam, model)
 
     def test_two_voters_on_the_same_family_count_once(self):
-        self.assertEqual(R.agreeing_families(verdict(agree=('Llama', 'Hermes')), VOTERS), {'meta-llama'})
+        self.assertEqual(R.agreeing_families(verdict(agree=('Llama', 'Hermes')), VOTERS), {'meta'})
         self.assertFalse(R.full_consensus(verdict(agree=('Llama', 'Hermes')), voters=VOTERS)[0])
 
     def test_unknown_models_and_switched_off_providers_do_not_count(self):
-        self.assertEqual(R.agreeing_families(verdict(agree=('Llama', 'Mystery', 'Off', 'NotOnThisHub')), VOTERS), {'meta-llama'})
+        self.assertEqual(R.agreeing_families(verdict(agree=('Llama', 'Mystery', 'Off', 'NotOnThisHub')), VOTERS), {'meta'})
 
     def test_model_names_inside_the_verdict_are_never_believed(self):
         forged = verdict(agree=('Llama', 'Hermes'), models={'Llama': 'claude-x', 'Hermes': 'gpt-5'})
-        self.assertEqual(R.agreeing_families(forged, VOTERS), {'meta-llama'})
+        self.assertEqual(R.agreeing_families(forged, VOTERS), {'meta'})
 
     def test_the_stored_verdict_records_each_votes_family_from_this_hub(self):
         v = verdict(agree=('Llama', 'Hermes', 'Mistral', 'Off'))
@@ -138,14 +138,14 @@ class Families(unittest.TestCase):
         out = R.annotate(v, VOTERS)
         self.assertIs(out, v)
         self.assertEqual({p['ai']: p['family'] for p in v['positions']},
-                         {'Llama': 'meta-llama', 'Hermes': 'meta-llama', 'Mistral': 'mistral', 'Off': None, 'Gemma': 'google'})
-        self.assertEqual(v['families_agreeing'], ['meta-llama', 'mistral'])
+                         {'Llama': 'meta', 'Hermes': 'meta', 'Mistral': 'mistral', 'Off': None, 'Gemma': 'google'})
+        self.assertEqual(v['families_agreeing'], ['meta', 'mistral'])
         self.assertEqual(R.annotate('not a dict', VOTERS), 'not a dict')
 
     def test_only_malicious_votes_count(self):
         v = verdict(agree=('Llama',))
         v['positions'].append({'ai': 'Mistral', 'verdict': 'suspicious'})
-        self.assertEqual(R.agreeing_families(v, VOTERS), {'meta-llama'})
+        self.assertEqual(R.agreeing_families(v, VOTERS), {'meta'})
 
     def test_each_reason_to_refuse(self):
         cases = {'benign': verdict(consensus_verdict='benign'), 'degraded': verdict(quorum={'degraded': True}),
@@ -510,7 +510,7 @@ class Routes(Base):
         self.assertEqual([(x.status, x.action) for x in rows], [('would-have', 'block-bad-ip')])
         import json
         stored = json.loads(db.session.get(Threat, t.id).ai_verdict)['consensus']
-        self.assertEqual(stored['families_agreeing'], ['meta-llama', 'mistral'])      # the record of who agreed
+        self.assertEqual(stored['families_agreeing'], ['meta', 'mistral'])      # the record of who agreed
 
     def test_preflight_reports_an_inactive_firewall_and_missing_pihole(self):
         from routes import auto_response as RT

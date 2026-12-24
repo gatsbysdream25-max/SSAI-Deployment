@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (2026-12-24): voting models you can add, examine and remove at any time
+
+- **A model votes only if it passes an exam**: 54 made-up findings with known answers, asked with the panel's own prompt. It has to answer
+  usably, not call attacks benign, not call harmless findings malicious, be right often enough, and be fast enough on this machine.
+- **Settings, Voting models** (and `backend/tools/ai_voters.py`): type the name of any Ollama model to download and examine it, examine
+  one again, allow or remove it. Changes count within seconds, no restart. A different build of a model has to pass again.
+- **Three small local models make a full verdict with no cloud key.** `deploy/get-models.sh` picks three from three makers by memory:
+  Gemma 4, Granite 4.1 and Qwen 3.5, from 7 GB of memory. 15 models were examined and 12 passed (`config/ai_exam_results.json`).
+- **Changed on existing hubs: Hermes 3 did not pass and no longer votes.** If that leaves fewer than three makers, verdicts say "degraded"
+  until another model is added; Settings suggests some. *Allow anyway* gives a model its vote back.
+- **Three different makers are needed, not just three models.** Two Llama-based models, or Gemini and Gemma, count as one opinion.
+- **Stand-ins**: when a voter is silent, an installed model that passed the exam is asked, instead of a fixed list.
+- Automatic actions no longer count the vote of a model that did not pass. One table of model makers replaces two that disagreed.
+- Local models are asked for JSON answers, which small models need, and answer without randomness: the same finding gets the same verdict.
+
 ## Unreleased: agents that say when they are blind, a hardening audit, decoys, Suricata, ATT&CK
 
 - **An agent that cannot do its job no longer looks healthy.** After three failed scans in a row it shows "failing" with the
@@ -44,7 +59,7 @@ local model, so every verdict said degraded.
   did. `--no-models` skips it; it is skipped anyway with `--standalone`, `--wheelhouse`, `--no-systemd` and `--dry-run`. A
   failed download warns and never fails the install.
 - **`deploy/get-models.sh` no longer picks Mistral**, which hedged on nearly everything when measured (strict recall 20%).
-  15 GB of memory or more: `gemma4:12b` (best local model measured, F1 96.4, 2026-10-15) and `hermes3`; 8 to 15 GB: `hermes3`.
+  Which models it picks now: see the voting models above.
   The Protection level advice, the install guide and the USB kit example say the same.
 - The install summary says a full verdict needs 3 answering models, and how to get there.
 

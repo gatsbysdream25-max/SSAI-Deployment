@@ -35,7 +35,8 @@ BENCH = os.path.join(HERE, "ai_benchmark.py")
 MIN_PER_CLASS = 40
 # Download size in GB of what Ollama pulls for each local model described in config/ai_models.json. A model not listed here
 # is assumed to be 8 GB, so an unknown model is treated carefully rather than trusted to fit.
-SIZE_GB = {"hermes3": 4.7, "mistral": 4.4, "phi4:14b": 9.0, "gemma4:12b": 7.6, "llama3": 4.7}
+SIZE_GB = {"hermes3": 4.7, "mistral": 4.4, "phi4:14b": 9.0, "gemma4:12b": 7.6, "llama3": 4.7,
+           "granite4.1:3b": 2.1, "qwen3.5:4b": 3.3, "gemma4:e2b": 4.6, "olmo-3:7b-instruct": 4.5}
 DEFAULT_SIZE_GB = 8.0
 
 

@@ -91,6 +91,60 @@ def set_agent_menu():
     return jsonify({'status': 'ok', 'agent': name, 'enabled': enabled, 'applies_within_seconds': 30})
 
 
+def _start_exam(voice):
+    """Run the exam in its own process: it takes minutes, and a page refresh or a slow model must not hold up the dashboard."""
+    import subprocess as _subprocess
+    import sys as _sys
+    import ssai_config
+    tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'ai_voters.py')
+    _subprocess.Popen([_sys.executable, tool, 'exam', voice], stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL,
+                      stderr=_subprocess.DEVNULL, start_new_session=True, env=dict(os.environ, DATA_DIR=ssai_config.DATA_DIR))
+
+
+@settings_bp.route('/api/settings/voters', methods=['GET'])
+def get_voters():
+    """Who votes on findings, how each model did in the exam, and what is being examined now. Admin only."""
+    if not _auth.is_admin():
+        return jsonify({'error': 'Unauthorized'}), 401
+    from agents import voters
+    return jsonify(voters.overview())
+
+
+@settings_bp.route('/api/settings/voters', methods=['POST'])
+def change_voters():
+    """{action: add, model, server?} or {action: exam | remove | allow | disallow, id}. Add and exam answer at once and go on in
+    the background (GET shows how far). A change counts within seconds: no restart. Admin only."""
+    if not _auth.is_admin():
+        return jsonify({'error': 'Unauthorized'}), 401
+    from agents import voters
+    from app import _sync_hub_ai
+    body = json_object()
+    action = _clean_str(body.get('action', ''), 16)
+    voice = _clean_str(body.get('id', ''), 64)
+    try:
+        if action in ('add', 'exam'):
+            if voters.job_running():
+                raise voters.Busy('another model is being added or examined; wait until it is done')
+            if action == 'add':
+                voice = voters.add(_clean_str(body.get('model', ''), 129), _clean_str(body.get('server', ''), 200))
+            elif voters.model_config.get(voice) is None:
+                raise voters.VoterError(f'there is no voice called {voice}')
+            voters.announce(voice)
+            _start_exam(voice)
+        elif action == 'remove':
+            voters.remove(voice)
+        elif action in ('allow', 'disallow'):
+            voters.allow(voice, action == 'allow')
+        else:
+            return jsonify({'error': 'action must be add, exam, remove, allow or disallow'}), 400
+    except voters.Busy as e:
+        return jsonify({'error': str(e)}), 409
+    except voters.VoterError as e:
+        return jsonify({'error': str(e)}), 400
+    _sync_hub_ai()
+    return jsonify({'status': 'ok', 'id': voice})
+
+
 @settings_bp.route('/api/settings/ai_routing', methods=['GET'])
 def get_ai_routing():
     """Admin only: the URL and model each local analyzer (ollama, hermes, watchtower) uses, falling back to the defaults

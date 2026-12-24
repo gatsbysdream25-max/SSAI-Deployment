@@ -30,7 +30,7 @@ class Cloud:
 def ollama(name, base_url):
     """A real _OllamaModelProvider without the network probe in its constructor."""
     p = swarm._OllamaModelProvider.__new__(swarm._OllamaModelProvider)
-    p.name, p.base_url, p.model, p.available, p.problem = name, base_url, 'hermes3', True, ''
+    p.name, p.base_url, p.model, p.available, p.problem = name, base_url, 'granite4.1:3b', True, ''
     p.prompts = []
     p.analyze = lambda prompt: (p.prompts.append(prompt), VERDICT)[1]
     return p
@@ -68,7 +68,7 @@ class CloudGate(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_cloud_provider_never_sees_internal_details_but_a_local_model_does(self):
-        cloud, local = Cloud(), ollama('ollama-hermes3', 'http://192.168.1.20:11434')
+        cloud, local = Cloud(), ollama('ollama-granite4-1-3b', 'http://192.168.1.20:11434')
         r = panel(cloud, local).analyze(Event())
         self.assertIsNotNone(r)
         self.assertEqual(len(cloud.prompts), 2)                        # the first round and the challenge round (a HIGH finding)
@@ -88,12 +88,12 @@ class CloudGate(unittest.TestCase):
             self.assertNotIn(s, lines)
 
     def test_gate_refusal_keeps_cloud_out_but_local_still_votes(self):
-        cloud, local = Cloud(), ollama('ollama-hermes3', 'http://localhost:11434')
+        cloud, local = Cloud(), ollama('ollama-granite4-1-3b', 'http://localhost:11434')
         with mock.patch.object(sanitizer, 'sanitize_for_cloud', return_value={}):
             r = panel(cloud, local).analyze(Event())
         self.assertEqual(cloud.prompts, [])
         self.assertEqual(len(local.prompts), 1)
-        self.assertEqual(r['ai_sources'], ['ollama-hermes3'])
+        self.assertEqual(r['ai_sources'], ['ollama-granite4-1-3b'])
 
     def test_gate_crash_also_fails_closed(self):
         cloud = Cloud()

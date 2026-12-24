@@ -121,10 +121,32 @@ class Advice(unittest.TestCase):
     def test_advice_follows_memory(self):
         self.assertIn("no local models", cap._model_advice(2)[0])
         self.assertIn("one small", cap._model_advice(4)[0])
-        self.assertIn("hermes3", cap._model_advice(8)[0])
-        self.assertIn("gemma4:12b and hermes3", cap._model_advice(16)[0])
-        for ram in (8, 16, 64):                                   # measured as a hedger (2026-09-19): never suggested
-            self.assertNotIn("mistral", cap._model_advice(ram)[0])
+        for ram in (8, 16, 64):
+            self.assertIn("full panel with no cloud key", cap._model_advice(ram)[0])
+
+    def test_a_model_that_failed_the_exam_is_not_counted_as_a_voter(self):
+        entries = {"ollama-hermes3": {"kind": "ollama", "model": "hermes3"}, "ollama-granite4-1-3b": {"kind": "ollama", "model": "granite4.1:3b"}}
+        self.assertEqual(list(cap._allowed_to_vote(entries)), ["ollama-granite4-1-3b"])
+
+    def test_advice_and_installer_pick_the_same_examined_models_from_three_makers(self):
+        import json
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cap._allowed_to_vote({})                                  # puts backend/ on the path
+        import model_family
+        with open(os.path.join(root, "deploy", "get-models.sh"), encoding="utf-8") as f:
+            picks = [p.split() for p in re.findall(r'then MODELS="([^"]+)"', f.read())]
+        with open(os.path.join(root, "backend", "config", "ai_exam_results.json"), encoding="utf-8") as f:
+            passed = {r["model"] for r in json.load(f)["results"] if r["passed"]}
+        with open(os.path.join(root, "backend", "config", "ai_models.json"), encoding="utf-8") as f:
+            described = {e["model"] for e in json.load(f)["providers"].values()}
+        self.assertEqual([len(p) for p in picks], [3, 3, 1])
+        for models in picks:
+            self.assertLessEqual(set(models), passed & described)
+            self.assertEqual(len({model_family.known_family(m) for m in models}), len(models))
+        for ram, models in ((16, picks[0]), (16, picks[1]), (8, picks[1]), (4, picks[2])):
+            for m in models:
+                self.assertIn(m, cap._model_advice(ram)[0])
 
 
 class Probe(unittest.TestCase):

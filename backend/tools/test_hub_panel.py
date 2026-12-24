@@ -21,7 +21,7 @@ CONFIG = {'providers': {
     'gemini':         {'kind': 'gemini', 'model': 'gemini-3.6-flash', 'key_env': 'GEMINI_API_KEY'},
     'anthropic':      {'kind': 'anthropic', 'model': 'claude-haiku-4-5-20251001', 'key_env': 'ANTHROPIC_API_KEY'},
     'huggingface':    {'kind': 'huggingface', 'model': 'meta-llama/Llama-3.1-8B-Instruct', 'key_env': 'HF_TOKEN'},
-    'ollama-hermes3': {'kind': 'ollama', 'model': 'hermes3', 'endpoint': 'http://192.168.1.20:11434'},
+    'ollama-granite4-1-3b': {'kind': 'ollama', 'model': 'granite4.1:3b', 'endpoint': 'http://192.168.1.20:11434'},
     'ollama-phi4':    {'kind': 'ollama', 'model': 'phi4:14b', 'endpoint': 'http://192.168.1.20:11434'},
     'ollama-nowhere': {'kind': 'ollama', 'model': 'x'},
 }}
@@ -35,7 +35,7 @@ class PanelMembers(unittest.TestCase):
             json.dump(CONFIG, f)
         env = {k: v for k, v in os.environ.items() if not k.endswith(('_API_KEY', '_TOKEN'))}
         env.update(GROQ_API_KEY='k', GEMINI_API_KEY='k', HF_TOKEN='k')          # Anthropic: no key
-        self.on = {'groq', 'gemini', 'anthropic', 'ollama-hermes3', 'ollama-nowhere'}   # huggingface + phi4 switched off
+        self.on = {'groq', 'gemini', 'anthropic', 'ollama-granite4-1-3b', 'ollama-nowhere'}   # huggingface + phi4 switched off
         for p in (mock.patch.object(model_config, 'DEFAULT_PATH', cfg),
                   mock.patch.object(model_config, 'instance_path', lambda: os.path.join(d, 'none.json')),
                   mock.patch.dict(model_config._cache, stamp=None, data=None),
@@ -50,11 +50,11 @@ class PanelMembers(unittest.TestCase):
         return [m['provider'] for m in swarm.panel_members()]
 
     def test_only_switched_on_and_configured_providers_are_listed(self):
-        self.assertEqual(self.ids(), ['groq', 'gemini', 'ollama-hermes3'])     # no key / off / no endpoint are left out
+        self.assertEqual(self.ids(), ['groq', 'gemini', 'ollama-granite4-1-3b'])     # no key / off / no endpoint are left out
 
     def test_entries_carry_model_and_locality(self):
         by = {m['provider']: m for m in swarm.panel_members()}
-        self.assertEqual(by['ollama-hermes3'], {'provider': 'ollama-hermes3', 'model': 'hermes3', 'local': True,
+        self.assertEqual(by['ollama-granite4-1-3b'], {'provider': 'ollama-granite4-1-3b', 'model': 'granite4.1:3b', 'local': True,
                                                 'approval': 'local'})
         self.assertEqual(by['groq'], {'provider': 'groq', 'model': 'openai/gpt-oss-20b', 'local': False,
                                       'approval': 'pending'})
@@ -62,11 +62,11 @@ class PanelMembers(unittest.TestCase):
     def test_switching_a_provider_on_or_off_changes_the_list(self):
         self.on.discard('gemini')
         self.on.add('huggingface')
-        self.assertEqual(self.ids(), ['groq', 'huggingface', 'ollama-hermes3'])
+        self.assertEqual(self.ids(), ['groq', 'huggingface', 'ollama-granite4-1-3b'])
 
     def test_a_weighted_out_provider_is_not_listed(self):
         with mock.patch.object(swarm, 'load_weights', return_value={'groq': 0.0}):     # load_weights' parsed shape
-            self.assertEqual(self.ids(), ['gemini', 'ollama-hermes3'])
+            self.assertEqual(self.ids(), ['gemini', 'ollama-granite4-1-3b'])
 
     def test_model_env_override_is_what_is_shown(self):
         with mock.patch.dict(os.environ, {'GROQ_MODEL': 'openai/gpt-oss-120b'}):
