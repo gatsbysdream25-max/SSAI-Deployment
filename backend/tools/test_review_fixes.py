@@ -265,6 +265,10 @@ class F9NeedsConsensus(DbCase):
     def test_the_panel_asks_for_it(self):
         with open(os.path.join(BACKEND, 'agents', 'agent_runner.py'), encoding='utf-8') as f:
             src = f.read()
+        import re
+        from urllib.parse import parse_qs
+        buckets = re.search(r"for sev_q in \(([^)]*)\)", src).group(1).replace("'", '').split(', ')
+        self.assertEqual([parse_qs('s=' + b)['s'][0] for b in buckets], ['high+', 'medium'])     # as the hub reads them: critical too
         self.assertIn('needs_consensus=true&severity={sev_q}', src)
 
 

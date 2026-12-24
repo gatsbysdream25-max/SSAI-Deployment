@@ -198,6 +198,23 @@ class ConsensusCutoff(unittest.TestCase):
         cut = self.a._resume_cutoff()
         self.assertGreater(cut, datetime.now(timezone.utc) - timedelta(hours=24, minutes=1))
 
+    def test_restart_keeps_the_findings_still_in_the_queue(self):
+        now = datetime.now(timezone.utc)
+        S.store().put('SwarmConsensusAgent', 'last_cycle', now.isoformat())
+        old = (now - timedelta(hours=3)).isoformat()
+        self.a._remember_queue([({'id': 2, 'timestamp': now.isoformat()}, {}), ({'id': 1, 'timestamp': old}, {})])
+        self.assertTrue(self.a._resume_cutoff() <= datetime.fromisoformat(old))
+        self.a._remember_queue([])                                                    # queue empty: back to the last cycle
+        self.assertGreater(self.a._resume_cutoff(), now - timedelta(minutes=11))
+
+    def test_a_full_page_does_not_forget_older_findings(self):
+        now = datetime.now(timezone.utc)
+        S.store().put('SwarmConsensusAgent', 'last_cycle', now.isoformat())
+        old = (now - timedelta(hours=5)).isoformat()
+        self.a._remember_queue([({'timestamp': old}, {})])
+        self.a._remember_queue([({'timestamp': now.isoformat()}, {})] * self.a.FETCH_LIMIT)
+        self.assertEqual(self.a._resume_cutoff(), datetime.fromisoformat(old))
+
     def test_garbage_state_is_ignored(self):
         S.store().put('SwarmConsensusAgent', 'last_cycle', 'not a date')
         self.assertEqual(self.a._resume_cutoff(), AR.SwarmConsensusAgent.DEPLOY_CUTOFF)

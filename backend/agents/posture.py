@@ -58,10 +58,17 @@ def ssh_issues(settings):
     return out
 
 
-def check_ssh(run=_run, have=_have):
+# Ubuntu starts sshd on the first connection, and until then /run/sshd is missing and `sshd -T` refuses to answer. Ask again with
+# that folder present in a private view of /run that ends with the command: nothing changes on the machine itself.
+_SSHD_T_PRIVATE = ['unshare', '--mount', 'sh', '-c', 'mount -t tmpfs tmpfs /run && mkdir -m 755 /run/sshd && exec sshd -T']
+
+
+def check_ssh(run=_run, have=_have, run_dir='/run/sshd'):
     if not have('sshd'):
         return []
     code, out = run(['sshd', '-T'])
+    if code != 0 and not os.path.isdir(run_dir) and have('unshare'):
+        code, out = run(_SSHD_T_PRIVATE)
     if code != 0:
         raise RuntimeError('sshd -T could not read the SSH settings (it needs root)')
     pairs = (line.split(None, 1) for line in out.splitlines())

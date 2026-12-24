@@ -1961,8 +1961,8 @@ class SwarmConsensusAgent(BaseAgent):
     # SSAI_CONSENSUS_CATCHUP_HOURS (default 24): a long outage must not turn into a burst of paid API calls.
     def _resume_cutoff(self):
         """Work out the oldest finding time this agent should judge: the last completed cycle minus a 10 minute
-        overlap, no further back than the catch-up limit, and never later than the original deploy cutoff. Falls
-        back to the deploy cutoff when no cycle was saved."""
+        overlap, or the oldest finding that was still waiting then if that is older; no further back than the catch-up
+        limit, and never later than the original deploy cutoff. Falls back to the deploy cutoff when no cycle was saved."""
         now = datetime.now(timezone.utc)
         last = state_store.store().get(self.name_id, 'last_cycle')
         try:
@@ -1972,7 +1972,13 @@ class SwarmConsensusAgent(BaseAgent):
         if last_dt is None:
             return type(self).DEPLOY_CUTOFF
         hours = float(os.environ.get('SSAI_CONSENSUS_CATCHUP_HOURS', '24'))
-        cutoff = min(max(last_dt - timedelta(minutes=10), now - timedelta(hours=hours)), type(self).DEPLOY_CUTOFF)
+        resume = last_dt - timedelta(minutes=10)
+        try:
+            oldest = datetime.fromisoformat((state_store.store().get(self.name_id, 'oldest_waiting') or '').replace('Z', '+00:00'))
+            resume = min(resume, oldest if oldest.tzinfo else oldest.replace(tzinfo=timezone.utc))
+        except (AttributeError, ValueError):
+            pass                                     # nothing was waiting, or the note is unreadable
+        cutoff = min(max(resume, now - timedelta(hours=hours)), type(self).DEPLOY_CUTOFF)
         self.log.info(f'Resuming: threats since {cutoff.isoformat(timespec="seconds")} are in scope')
         return cutoff
 
@@ -2090,11 +2096,22 @@ class SwarmConsensusAgent(BaseAgent):
             state_store.store().put(self.name_id, 'last_cycle', datetime.now(timezone.utc).isoformat())
         try:
             waiting, judgeable = self._pick_batch(self._fetch_unjudged())
+            self._remember_queue(waiting)
             self._judge_waiting(waiting)
             self._check_stale(waiting=judgeable)
         except Exception as e:
             self._problem('AI panel cycle', e)
         self._report_health()
+
+    def _remember_queue(self, waiting):
+        """Save the time of the oldest finding still waiting, so a restart resumes there and not at the last cycle: a slow panel
+        judges a few findings per cycle, and the rest of its queue used to be dropped by every restart."""
+        times = [t['timestamp'] for t, _ in waiting]
+        oldest = min(times) if times else None
+        if len(waiting) >= self.FETCH_LIMIT:         # maybe more behind these than the hub handed over: do not move forward
+            earlier = state_store.store().get(self.name_id, 'oldest_waiting')
+            oldest = min(filter(None, (oldest, earlier)))
+        state_store.store().put(self.name_id, 'oldest_waiting', oldest)
 
     def _fetch_unjudged(self):
         """Ask the hub for unjudged findings of medium severity and above, newest first, de-duplicated."""
@@ -2105,7 +2122,9 @@ class SwarmConsensusAgent(BaseAgent):
         # server for exactly what we want: unanalyzed, medium-or-above, in two severity buckets so a flood of
         # one severity can't starve the other.
         threats, seen_ids = [], set()
-        for sev_q in ('high+', 'medium'):
+        # %2B, not '+': a bare plus in an address is read as a space, so the hub saw 'high' and never handed over a CRITICAL
+        # finding (found 2026-12-24 on a fresh install).
+        for sev_q in ('high%2B', 'medium'):
             r = _api_get(f'{API}/threats/?needs_consensus=true&severity={sev_q}&limit={self.FETCH_LIMIT}', timeout=10)
             if r.status_code != 200:              # was skipped without a word: the panel then judged nothing
                 _note_auth('reading findings for the AI panel', r)

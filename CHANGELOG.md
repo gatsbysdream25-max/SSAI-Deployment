@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (2026-12-24): fixes from a test install on a fresh Ubuntu 24.04
+
+- **Critical findings reach the AI panel.** The panel's request to the hub was misread and left out everything marked critical.
+- **A restart keeps the panel's queue.** Findings still waiting for a verdict were dropped if they were more than 10 minutes old.
+- **8 GB hubs no longer run out of memory.** Below 15 GB, `deploy/get-models.sh` has Ollama keep one model in memory at a time.
+- The SSH settings check works on Ubuntu before anyone has connected over SSH.
+
 ## Unreleased (2026-12-24): voting models you can add, examine and remove at any time
 
 - **A model votes only if it passes an exam**: 54 made-up findings with known answers, asked with the panel's own prompt. It has to answer

@@ -71,6 +71,20 @@ fi
 for _ in $(seq 1 30); do curl -fsS -m 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS -m 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 || die "Ollama did not start: check 'journalctl -u ollama'"
 
+# ── one model in memory at a time on a small machine ──
+# The panel asks all its models at once and Ollama loads as many as it thinks fit. With 8 GB that is too many: Linux then kills
+# Ollama for lack of memory and no finding gets a verdict (seen 2026-12-24 on a fresh 8 GB Ubuntu). One at a time is slower and works;
+# the offline setup (deploy/systemd/ssai-ollama.service.in) does the same. A value you set yourself is left alone.
+DROPIN=/etc/systemd/system/ollama.service.d/swarmsentinel.conf
+if [ "$RAM" -lt 15 ] && ! systemctl show ollama -p Environment | grep -q OLLAMA_MAX_LOADED_MODELS; then
+  say "small machine: telling Ollama to keep one model in memory at a time ($DROPIN)"
+  mkdir -p "$(dirname "$DROPIN")"
+  printf '# Written by SwarmSentinel deploy/get-models.sh: this machine has too little memory for several models at once.\n[Service]\nEnvironment=OLLAMA_MAX_LOADED_MODELS=1\n' > "$DROPIN"
+  systemctl daemon-reload
+  systemctl restart ollama
+  for _ in $(seq 1 30); do curl -fsS -m 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break; sleep 1; done
+fi
+
 # ── the models ──
 for m in $MODELS; do
   say "pulling $m (this can take several minutes)"

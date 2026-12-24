@@ -41,6 +41,10 @@ class Posture(unittest.TestCase):
                                 have=lambda p: True)
         self.assertEqual(keys(out), {'ssh-passwords': 'low'})
         self.assertEqual(posture.check_ssh(have=lambda p: False), [])                   # no SSH server, nothing to weaken
+        # Ubuntu before the first SSH connection: /run/sshd is missing and the plain command fails
+        out = posture.check_ssh(run=lambda c, *a: (0, 'passwordauthentication yes\n') if c[0] == 'unshare' else (255, ''),
+                                have=lambda p: True, run_dir='/nonexistent/sshd')
+        self.assertEqual(keys(out), {'ssh-passwords': 'low'})
 
     def test_a_check_that_cannot_look_raises_instead_of_saying_fine(self):
         with self.assertRaises(RuntimeError):
