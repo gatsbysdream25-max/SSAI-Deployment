@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: the dashboard shows which version it runs
+## 2026-12-25 (v0.1.17): the dashboard shows which version it runs
 
 - **Version number on the dashboard**, beside the name. For a signed-in admin it also says when a newer release is out, and
   links to Settings, which now always says which version this hub runs and whether it is the newest.
