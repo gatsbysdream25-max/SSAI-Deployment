@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: the dashboard shows which version it runs
+
+- **Version number on the dashboard**, beside the name. For a signed-in admin it also says when a newer release is out, and
+  links to Settings, which now always says which version this hub runs and whether it is the newest.
+- `/health` reports the real version. It had said "0.3.0-patent-pending" in every release.
+
 ## 2026-12-24 (v0.1.16): critical findings reach the AI panel, voting models you choose, a wider defence
 
 **On existing hubs, check Settings, Voting models after the update.** Hermes 3 stops voting, and Gemini and Gemma count as one maker.

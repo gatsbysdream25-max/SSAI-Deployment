@@ -81,7 +81,8 @@ def update_status():
     from agents import release_check
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if os.path.exists(os.path.join(root, '.git')):          # a folder, or a file in a git worktree
-        return jsonify({'managed_by': 'git', 'enabled': False})
+        import fleet
+        return jsonify({'managed_by': 'git', 'enabled': False, 'installed': fleet.display_version(), 'build': fleet.hub_version()})
     answer = release_check.check(root, use_cache=True)
     answer['managed_by'] = 'package'
     return jsonify(answer)

@@ -114,6 +114,7 @@
 <div class="content">
   <div class="section-title">Protection level — what this machine can honestly watch, measured from its memory, disk, tools and AI models.</div>
   <div class="agent-card" id="capability-card"><div class="hint">Measuring…</div></div>
+  <div class="hint" id="version-line" style="margin:6px 0"></div>
   <div class="agent-card" id="update-card" style="display:none"></div>
 
   <div class="section-title" style="margin-top:34px">Defence coverage — which jobs are being done right now, by the five NIST functions. A job counts only while an agent doing it works.</div>
@@ -708,6 +709,11 @@ async function loadUpdate() {
     const res = await fetch('/api/status/update');
     if (!res.ok) return;
     const u = await res.json();
+    const state = u.managed_by !== 'package' ? `, build ${u.build}. Installed from git, so it is updated with git.`
+      : !u.enabled ? '. The update check is switched off.'
+      : u.error ? '. Could not check for a newer release: ' + u.error
+      : u.update_available ? `. ${u.latest} is available.` : ': the newest release.';
+    document.getElementById('version-line').textContent = 'This hub runs SwarmSentinel ' + u.installed + state;
     if (u.managed_by !== 'package' || !u.enabled || !u.update_available) return;
     card.style.display = '';
     card.innerHTML = `<div class="agent-hdr"><div class="agent-name">Update available: ${escH(u.latest)}</div>

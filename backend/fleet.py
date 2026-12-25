@@ -14,6 +14,7 @@ import re
 _BACKEND = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_BACKEND)
 _WINDOWS_VERSION_LINE = re.compile(r'^__version__\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
+_RELEASE_HEADING = re.compile(r'\((v\d+\.\d+\.\d+)\)')      # '## 2026-12-24 (v0.1.16): ...' in CHANGELOG.md
 _UNSAFE = re.compile(r'[^A-Za-z0-9._ ()+-]')
 
 CURRENT = 'current'          # matches what the hub expects
@@ -30,6 +31,32 @@ def hub_version():
     """The version this hub runs (the same text a Linux machine reports about itself)."""
     from agents.lineage import code_version
     return code_version()
+
+
+def display_version():
+    """The release number people know this hub by ('v0.1.16'), for the dashboard and /health. hub_version() is the exact
+    build, which for a git checkout is only a commit id. A release package says its number in VERSION. A git checkout has
+    no VERSION file, so the newest release in CHANGELOG.md is used, with a '+' when there are unreleased changes on top."""
+    fixed = os.environ.get('SSAI_VERSION', '').strip()
+    if fixed:
+        return clean_version(fixed) or 'unknown'
+    try:
+        with open(os.path.join(_ROOT, 'VERSION'), encoding='utf-8') as handle:
+            words = handle.read().split()
+        if words:
+            return clean_version(words[0]) or 'unknown'
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(_ROOT, 'CHANGELOG.md'), encoding='utf-8') as handle:
+            headings = [line for line in handle if line.startswith('## ')]
+    except OSError:
+        return 'unknown'
+    for position, heading in enumerate(headings):
+        found = _RELEASE_HEADING.search(heading)
+        if found:
+            return found.group(1) + ('+' if position else '')
+    return 'unknown'
 
 
 def windows_agent_version():

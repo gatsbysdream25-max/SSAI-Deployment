@@ -251,11 +251,12 @@ app.register_blueprint(taxii_bp)                                   # /taxii2/: r
 def health():
     """Public. hub_id (hub_identity.py, not a secret) lets a node recognise its own hub at a new address; a node that finds
     it still checks the hub's signature before trusting it."""
+    import fleet
     import hub_identity
     out = {
         "service": "swarmsentinel-backend",
         "status":  "healthy",
-        "version": "0.3.0-patent-pending",
+        "version": fleet.display_version(),
     }
     if os.environ.get("SSAI_ROLE", "hub") != "node":
         hub_id = hub_identity.safe_identity().get("hub_id")
@@ -268,7 +269,7 @@ def health():
 def root():
     """Plain index of the API (name, version, main endpoints) for anyone who opens the server's base address."""
     return jsonify({
-        "message": "SwarmSentinel Backend API v0.3.0",
+        "message": "SwarmSentinel Backend API",
         "patent":  "Provisional Filed 2026-02-22",
         "endpoints": [
             "/api/nodes", "/api/node/register", "/api/node/heartbeat",
@@ -300,10 +301,12 @@ app.template_folder = _os2.path.join(_os2.path.dirname(__file__), 'templates')
 def dashboard():
     """Anyone may look; only a signed-in admin gets the action buttons. The page never contains the API key: a signed-in
     admin receives a CSRF token instead, and a kiosk or anonymous viewer receives nothing that could change anything."""
+    import fleet
     kiosk = _is_readonly() or request.args.get('readonly') == '1'
     admin = _auth.session_admin() and not kiosk
     resp = app.make_response(_render_template('dashboard.html', csrf_token=_auth.csrf_token() if admin else '',
-                                              readonly=not admin, kiosk=kiosk, signed_in=admin, show_login=(not admin and not kiosk)))
+                                              readonly=not admin, kiosk=kiosk, signed_in=admin, show_login=(not admin and not kiosk),
+                                              version=fleet.display_version(), build=fleet.hub_version()))
     resp.headers['Cache-Control'] = 'no-store'
     return resp
 

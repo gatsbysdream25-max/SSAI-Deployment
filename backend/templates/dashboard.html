@@ -59,6 +59,10 @@
       font-size: 17px;
       letter-spacing: 0.5px;
     }
+    .ver-badge { font-size: 11px; font-weight: 500; color: var(--text-muted); border: 1px solid currentColor; border-radius: 8px;
+      padding: 1px 7px; margin-left: 4px; text-decoration: none; white-space: nowrap; }
+    .ver-badge.update { color: #f0b34a; }
+    @media (max-width: 1500px) { .logo .tagline { display: none; } }      /* room for the version and the buttons */
     .logo-icon {
       width: 30px; height: 30px;
       background: linear-gradient(135deg, var(--accent), var(--accent2));
@@ -646,7 +650,8 @@
   <div class="logo">
     <div class="logo-icon">🛡</div>
     SwarmSentinel
-    <span style="font-size:11px;font-weight:400;color:var(--text-muted);margin-left:4px;">Unified Command Center</span>
+    <{% if signed_in %}a href="/settings#version-line"{% else %}span{% endif %} id="hub-version" class="ver-badge" title="This hub runs SwarmSentinel {{ version }} (build {{ build }})">{{ version }}</{% if signed_in %}a{% else %}span{% endif %}>
+    <span class="tagline" style="font-size:11px;font-weight:400;color:var(--text-muted);margin-left:4px;">Unified Command Center</span>
   </div>
 
   <div class="header-center">
@@ -678,6 +683,16 @@
 </header>
 
 <script src="/static/ssai-actions.js"></script>
+{% if signed_in %}<script nonce="{{ csp_nonce }}">
+// The version badge says so when a newer release is out. A failed check changes nothing: the badge still shows the version.
+fetch('/api/status/update').then(r => r.ok ? r.json() : null).then(u => {
+  if (!u || !u.update_available) return;
+  const badge = document.getElementById('hub-version');
+  badge.classList.add('update');
+  badge.textContent += ' · update';
+  badge.title += '. ' + u.latest + ' is available: open Settings.';
+}).catch(() => {});
+</script>{% endif %}
 <script src="/static/ssai-help.js"></script>
 <script nonce="{{ csp_nonce }}">
 function setGearMenu(open) {
