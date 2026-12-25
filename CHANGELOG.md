@@ -1,13 +1,18 @@
 # Changelog
 
-## Unreleased (2026-12-24): fixes from a test install on a fresh Ubuntu 24.04
+## 2026-12-24 (v0.1.16): critical findings reach the AI panel, voting models you choose, a wider defence
+
+**On existing hubs, check Settings, Voting models after the update.** Hermes 3 stops voting, and Gemini and Gemma count as one maker.
+Only tested with simulated data so far: RustDesk sign-ins, Suricata alerts, and a real machine without `auth.log`.
+
+### Fixes from a test install on a fresh Ubuntu 24.04
 
 - **Critical findings reach the AI panel.** The panel's request to the hub was misread and left out everything marked critical.
 - **A restart keeps the panel's queue.** Findings still waiting for a verdict were dropped if they were more than 10 minutes old.
 - **8 GB hubs no longer run out of memory.** Below 15 GB, `deploy/get-models.sh` has Ollama keep one model in memory at a time.
 - The SSH settings check works on Ubuntu before anyone has connected over SSH.
 
-## Unreleased (2026-12-24): voting models you can add, examine and remove at any time
+### Voting models you can add, examine and remove at any time
 
 - **A model votes only if it passes an exam**: 54 made-up findings with known answers, asked with the panel's own prompt. It has to answer
   usably, not call attacks benign, not call harmless findings malicious, be right often enough, and be fast enough on this machine.
@@ -22,7 +27,7 @@
 - Automatic actions no longer count the vote of a model that did not pass. One table of model makers replaces two that disagreed.
 - Local models are asked for JSON answers, which small models need, and answer without randomness: the same finding gets the same verdict.
 
-## Unreleased: agents that say when they are blind, a hardening audit, decoys, Suricata, ATT&CK
+### Agents that say when they are blind, a hardening audit, decoys, Suricata, ATT&CK
 
 - **An agent that cannot do its job no longer looks healthy.** After three failed scans in a row it shows "failing" with the
   reason, on its card and in `ssai-status`. A missing `auth.log` or `syslog`, a missing nmap or a failed command is said out
@@ -43,13 +48,13 @@
 - "A background service stopped" no longer claims it was restarted.
 - Removed: `ai_analyzer.py`, the unused GithubSync table model, and two hand-run migration scripts (now automatic).
 
-## Unreleased (2026-12-14): the AI panel keeps up, says when it is waiting or gave up, and a Linux hub starts with local models
+### The AI panel keeps up, says when it is waiting or gave up, and a Linux hub starts with local models
 
 Review, 2026-12-14: the panel was held to 3 findings every 5 minutes however fast it answered, a reused verdict still took one
 of the 3 places, the dashboard showed the same dash for "waiting", "gave up" and "never sent", and a fresh Linux hub had no
 local model, so every verdict said degraded.
 
-### AI panel
+#### AI panel
 - **More findings per cycle when the panel is fast.** It is still asked about at least 3 new findings every 5 minutes, then
   keeps going while less than 60% of the cycle is used, up to 10 (`SSAI_PANEL_BATCH`, `SSAI_PANEL_BATCH_MAX`). A CPU-only
   panel stops at 3, as before. A finding that reuses a recent verdict no longer counts at all.
@@ -57,11 +62,11 @@ local model, so every verdict said degraded.
   not a verdict: the hub does not count it as AI-analysed, nothing acts on it, the finding stays in the panel's queue, and a
   later verdict removes the note.
 
-### Dashboard
+#### Dashboard
 - The AI column now says **waiting for AI panel**, **⚠ AI panel gave up**, **⚠ not judged** (no verdict after a day) or
   **not sent to AI** (low and info findings, which never go to the panel), each with a plain-words explanation on hover.
 
-### Installing
+#### Installing
 - **A Linux hub downloads local AI models at the end of the install**, sized to its memory, as the Windows installer already
   did. `--no-models` skips it; it is skipped anyway with `--standalone`, `--wheelhouse`, `--no-systemd` and `--dry-run`. A
   failed download warns and never fails the install.
@@ -70,7 +75,7 @@ local model, so every verdict said degraded.
   The Protection level advice, the install guide and the USB kit example say the same.
 - The install summary says a full verdict needs 3 answering models, and how to get there.
 
-### Documentation
+#### Documentation
 - README rewritten to match the code: what the panel promises exactly (AI consensus before any action, and every verdict
   says how many models agreed), the hub and node design, the 15 catalogued agents, current install routes and settings.
   Removed the retired Azure/Cosmos design, the llama3-only description and files that no longer exist.
