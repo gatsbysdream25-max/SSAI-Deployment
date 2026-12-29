@@ -14,7 +14,7 @@ Words used here:
                      "flag" = how far to trust it when it raises any concern, malicious or suspicious (these decide
                      suspicious versus benign). A model can be good at one and poor at the other.
   stand-in panel     the fallback used when the normal panel returns nothing; its verdicts are labelled panel_mode "fallback"
-  challenge round    a second pass for high/critical findings where each model sees the others' opinions, unnamed, once
+  challenge round    a second pass for findings the detector or the panel rates high/critical, where each model sees the others' opinions, unnamed, once
 
 Map of this file, top to bottom: settings and timeouts -> provider registry and on/off switches -> the cloud data gate ->
 who may vote (panel_members, panel_allowed) -> apply_quorum_policy -> AiSwarmAnalyzer (analyze, _analyze_with, _safe_call,
@@ -113,7 +113,7 @@ try:
     import verifier
     import voters
     from screenshot_ai import analyze_screenshot_image, screenshot_unavailable_reason, vision_model
-    from panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, cap_shares, choose_severity, clamp_confidence,
+    from panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, answer_changes, cap_shares, choose_severity, clamp_confidence,
                              decide_verdict, format_peers, outliers, peer_labels, ttps_and_action, verdict_of, vote_weight_pair)
     from ai_providers import (_TIMEOUT_CLOUD, _TIMEOUT_LOCAL, _AnthropicProvider, _build_provider, _GeminiProvider,
                               _HuggingFaceProvider, _OllamaModelProvider, _OllamaProvider, _OpenAICompatProvider, _private_endpoint,
@@ -129,7 +129,7 @@ except ImportError:                       # imported as agents.ai_swarm_agent by
     from agents import verifier
     from agents import voters
     from agents.screenshot_ai import analyze_screenshot_image, screenshot_unavailable_reason, vision_model
-    from agents.panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, cap_shares, choose_severity,
+    from agents.panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, answer_changes, cap_shares, choose_severity,
                                     clamp_confidence, decide_verdict, format_peers, outliers, peer_labels, ttps_and_action,
                                     verdict_of, vote_weight_pair)
     from agents.ai_providers import (_TIMEOUT_CLOUD, _TIMEOUT_LOCAL, _AnthropicProvider, _build_provider, _GeminiProvider,
@@ -1171,7 +1171,7 @@ class AiSwarmAnalyzer:
     def _challenge_round(self, threat_event, first: dict, providers: list, weights: dict, deadline: Optional[float]) -> dict:
         """One bounded second look. Every voter that answered sees the other voters' opinions, unnamed (A, B, C), as data, and may
         keep or change its verdict. The record (`challenge`) shows who changed and what the verdict was before and after.
-        Skipped, with the reason recorded, when the severity is below the setting, fewer than 2 voters answered, or the finding's
+        Skipped, with the reason recorded, when both the detector's and the panel's severity are below the setting, fewer than 2 voters answered, or the finding's
         time budget is nearly gone. Never raises: on any problem the first-round verdict stands."""
         why = self._challenge_skip_reason(threat_event, first, deadline)
         if why:
@@ -1184,12 +1184,23 @@ class AiSwarmAnalyzer:
             first["challenge"] = {"ran": False, "why": f"failed: {type(exc).__name__}"}
             return first
 
+    def _challenge_reason(self, threat_event, first: dict) -> str:
+        """Which rating calls for the challenge round: the detector's or the panel's own, whichever is in the setting. The panel's
+        counts because it often raises a medium finding to high, and that is a call worth a second look. "" when neither is."""
+        detector = str(getattr(getattr(threat_event, "severity", None), "name", "")).upper()
+        rated = str(first.get("consensus_severity") or "").upper()
+        if detector in self._CHALLENGE_SEVERITIES:
+            return f"the detector rated it {detector.lower()}"
+        if rated in self._CHALLENGE_SEVERITIES:
+            return f"the panel rated it {rated.lower()} (the detector said {detector.lower() or 'nothing'})"
+        return ""
+
     def _challenge_skip_reason(self, threat_event, first: dict, deadline: Optional[float]) -> str:
         """Why the challenge round (each model is shown its peers' answers and asked to reconsider) should be skipped.
         Returns the reason as text, or an empty string when the round should run."""
-        severity = str(getattr(getattr(threat_event, "severity", None), "name", "")).upper()
-        if severity not in self._CHALLENGE_SEVERITIES:
-            return f"severity {severity.lower() or 'unknown'} is below the challenge setting"
+        if not self._challenge_reason(threat_event, first):
+            severity = str(getattr(getattr(threat_event, "severity", None), "name", "")).lower()
+            return f"severity {severity or 'unknown'} is below the challenge setting"
         if len(first.get("_answers") or []) < 2:
             return "fewer than 2 models answered, so there is no peer to hear"
         # A second round needs about as long as the first, so skip it when less than half a normal round's time is left.
@@ -1232,14 +1243,19 @@ class AiSwarmAnalyzer:
         now_answers = [dict(revised[a["ai"]]) if a.get("ai") in revised else a for a in answers]
         changed = [{"ai": a["ai"], "from": str(a.get("verdict")).lower(), "to": str(revised[a["ai"]].get("verdict")).lower()}
                    for a in answers if a.get("ai") in revised and str(a.get("verdict")).lower() != str(revised[a["ai"]].get("verdict")).lower()]
+        shifts = [{"ai": a["ai"], **moved} for a in answers if a.get("ai") in revised
+                  for moved in [answer_changes(a, revised[a["ai"]])] if moved]
         after = self._consensus(now_answers, weights=weights, panel=[p.name for p in providers])
         after["models"], after["panel_mode"] = first.get("models"), first.get("panel_mode")
         if first.get("reserves"):
             after["reserves"] = first["reserves"]
         after["_answers"] = now_answers
-        after["challenge"] = {"ran": True, "asked": len(jobs), "answered": len(second), "changed": changed,
-                              "before": {"verdict": first["consensus_verdict"], "confidence": first["confidence"]},
-                              "after": {"verdict": after["consensus_verdict"], "confidence": after["confidence"]}}
+        after["challenge"] = {"ran": True, "asked": len(jobs), "answered": len(second), "changed": changed, "shifts": shifts,
+                              "because": self._challenge_reason(threat_event, first),
+                              "before": {"verdict": first["consensus_verdict"], "confidence": first["confidence"],
+                                         "severity": first["consensus_severity"]},
+                              "after": {"verdict": after["consensus_verdict"], "confidence": after["confidence"],
+                                        "severity": after["consensus_severity"]}}
         return after
 
     def _ask_all(self, jobs: list, limit: float) -> List[dict]:

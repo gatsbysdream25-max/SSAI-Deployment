@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A finding the panel raises to high or critical now gets the challenge round.** Only the detector's severity used to count, so a
+  medium finding the models themselves called critical had no second look. These findings take longer to judge.
+- The challenge record also shows changes of severity, confidence, MITRE techniques and recommended action, not only of verdict.
 - **A verdict that needs a person is no longer reused.** The panel's earlier verdict on the same address was reused even when it was
   marked degraded, flagged for possible prompt injection, or below 50% confidence. The panel is now asked again.
 - **A disputed verdict no longer slips into memory.** It was remembered before the independent check ran, so it could be reused until

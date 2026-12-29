@@ -100,8 +100,13 @@ def to_markdown(report: dict) -> str:
                       f"({len(families)}; judged from this hub's own model list, not from the verdict)."]
     challenge = report["challenge"]
     if challenge.get("ran"):
-        moved = ", ".join(f"{x['ai']} ({x['from']} -> {x['to']})" for x in challenge.get("changed", [])) or "nobody changed their mind"
-        lines += ["", f"Challenge round: {challenge.get('asked')} asked, {challenge.get('answered')} answered; {moved}."]
+        moved = ", ".join(f"{x['ai']} ({x['from']} -> {x['to']})" for x in challenge.get("changed", [])) or "no verdict changed"
+        lines += ["", f"Challenge round: {challenge.get('asked')} asked, {challenge.get('answered')} answered; {moved}."
+                  + (f" Run because {challenge['because']}." if challenge.get("because") else "")]
+        for shift in challenge.get("shifts") or []:
+            small = [f"{field} {shift[field][0]} -> {shift[field][1]}" for field in ("severity", "confidence") if shift.get(field)]
+            if small:
+                lines.append(f"- {shift.get('ai')}: {', '.join(small)}")
     elif challenge.get("why"):
         lines += ["", f"Challenge round not run: {challenge['why']}."]
     evidence = report["local_proof"]

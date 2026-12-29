@@ -2248,7 +2248,8 @@ class SwarmConsensusAgent(BaseAgent):
             challenge = consensus.get('challenge') or {}
             flow.note(models=len(consensus.get('ai_sources') or []), panel_mode=consensus.get('panel_mode'))
             if challenge.get('ran'):
-                flow.enter('challenged', changed=len(challenge.get('changed') or []))
+                flow.enter('challenged', changed=len(challenge.get('changed') or []),
+                           shifted=len(challenge.get('shifts') or []))
             else:
                 flow.skip('challenged', challenge.get('why') or 'not run')
         return consensus

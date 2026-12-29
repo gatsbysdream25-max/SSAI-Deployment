@@ -99,6 +99,7 @@ class AnalyzePanel(unittest.TestCase):
     def test_no_providers_returns_none(self):
         self.assertIsNone(panel().analyze(Event()))
 
+    @mock.patch.object(swarm.AiSwarmAnalyzer, '_CHALLENGE_SEVERITIES', frozenset())      # count the first round only
     def test_zero_weight_providers_are_never_called(self):
         import tempfile
         calls = []
@@ -307,6 +308,7 @@ class OneVotePerModel(unittest.TestCase):
         self.assertEqual([p.name for p in kept], ['x', 'y'])
         self.assertEqual(skipped, [])
 
+    @mock.patch.object(swarm.AiSwarmAnalyzer, '_CHALLENGE_SEVERITIES', frozenset())      # count the first round only
     def test_panel_asks_the_shared_model_once_and_logs_it_once(self):
         calls = []
         a = panel(ollama_voice('ollama', 'mistral:latest', calls=calls, generic=True),

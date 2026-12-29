@@ -7,6 +7,7 @@ which providers are local or what the minimums are stay in ai_swarm_agent.py (ap
   cap_shares      no single model may hold more than 40% of the vote weight
   outliers        models that disagree sharply with the verdict (flagged for a person, never dropped)
   _position       one model's stance in a short, safe form for reports and for the other reviewers
+  answer_changes  what one model changed between its first and second answer
   peer_labels / format_peers / _CHALLENGE_PROMPT   the challenge round: each model sees the others' opinions, unnamed, once
 """
 from __future__ import annotations
@@ -152,6 +153,20 @@ def _position(answer: dict) -> dict:
         confidence = 50
     return {"ai": answer.get("ai"), "verdict": text("verdict", 12).lower(), "severity": text("severity", 10).upper(),
             "confidence": confidence, "reason": text("specialist_note", 240) or text("attack_type", 120)}
+
+
+def answer_changes(before: dict, after: dict) -> dict:
+    """What one voter changed between two answers, as {field: [from, to]}; {} when nothing did. Compared in cleaned-up form, so
+    'high' against 'HIGH' or a malformed list is not a change."""
+    def tidy(answer):
+        listed = answer.get("mitre_ttps")
+        action = answer.get("recommended_action")
+        return {"verdict": verdict_of(answer), "severity": str(answer.get("severity", "MEDIUM")).strip().upper()[:10],
+                "confidence": clamp_confidence(answer.get("confidence", 50)),
+                "mitre_ttps": sorted({t[:20] for t in listed if isinstance(t, str)})[:20] if isinstance(listed, list) else [],
+                "recommended_action": " ".join(action.split())[:240] if isinstance(action, str) else ""}
+    old, new = tidy(before), tidy(after)
+    return {field: [old[field], new[field]] for field in old if old[field] != new[field]}
 
 
 # --- the vote itself: small named steps that AiSwarmAnalyzer._consensus puts together ---

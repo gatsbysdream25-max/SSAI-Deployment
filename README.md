@@ -210,7 +210,7 @@ All settings come from the `.env` file the installer writes (or `backend/instanc
 | `SSAI_MIN_LOCAL_VOTERS` | `2` | Fewest local models that must answer (never more than the panel has) |
 | `SSAI_PANEL_BATCH` | `3` | New findings the panel is always asked about per 5-minute cycle |
 | `SSAI_PANEL_BATCH_MAX` | `10` | Most it is asked about per cycle, however fast it answers |
-| `SSAI_CHALLENGE_SEVERITIES` | `HIGH,CRITICAL` | Which findings get the challenge round |
+| `SSAI_CHALLENGE_SEVERITIES` | `HIGH,CRITICAL` | Which findings get the challenge round (detector's or panel's severity) |
 | `SSAI_APPROVAL_REQUIRES_PERSON` | `1` | Approving a block needs a signed-in person |
 | `SSAI_REQUIRE_PROVIDER_APPROVAL` | `0` | `1` keeps every cloud provider without a written approval (`backend/config/provider_approvals.json`) off the panel. Turn on for customer deployments |
 | `SSAI_CONSENSUS_CATCHUP_HOURS` | `24` | After a restart, the panel judges findings from the downtime, at most this far back |

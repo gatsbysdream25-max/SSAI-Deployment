@@ -114,9 +114,45 @@ class Challenge(Base):
         self.assertNotIn('_answers', out)
 
     def test_a_medium_finding_skips_the_round_and_says_why(self):
-        out = panel(Voice('l1', 'malicious'), Voice('l2', 'malicious'), Voice('l3', 'malicious')).analyze(Event('MEDIUM'))
+        out = panel(Voice('l1', 'benign'), Voice('l2', 'benign'), Voice('l3', 'benign')).analyze(Event('MEDIUM'))
         self.assertFalse(out['challenge']['ran'])
         self.assertIn('below the challenge setting', out['challenge']['why'])
+
+    def test_a_medium_finding_the_panel_calls_high_is_challenged(self):
+        """(2026-12-28) 28 of 60 findings on a live hub were raised from medium to high or critical, and none was challenged."""
+        ch = panel(Voice('l1', 'malicious'), Voice('l2', 'malicious'), Voice('l3', 'malicious')).analyze(Event('MEDIUM'))['challenge']
+        self.assertTrue(ch['ran'])
+        self.assertEqual(ch['because'], 'the panel rated it high (the detector said medium)')
+
+    def test_a_high_finding_the_panel_calls_benign_is_still_challenged(self):
+        ch = panel(Voice('l1', 'benign'), Voice('l2', 'benign'), Voice('l3', 'benign')).analyze(Event('HIGH'))['challenge']
+        self.assertTrue(ch['ran'])
+        self.assertEqual(ch['because'], 'the detector rated it high')
+
+    def test_a_raised_finding_still_respects_the_time_budget(self):
+        import time
+        ch = panel(Voice('l1', 'malicious'), Voice('l2', 'malicious'), Voice('l3', 'malicious')).analyze(
+            Event('MEDIUM'), deadline=time.monotonic() + 1)['challenge']
+        self.assertFalse(ch['ran'])
+        self.assertIn('time budget', ch['why'])
+
+    def test_a_change_of_severity_or_confidence_is_recorded_without_a_verdict_change(self):
+        v = Voice('l3', 'malicious')
+        v.analyze = lambda prompt: json.dumps(
+            {'verdict': 'malicious', 'confidence': 60, 'severity': 'MEDIUM', 'mitre_ttps': ['T1046'], 'recommended_action': 'Block it'}
+            if '<peers>' in prompt else
+            {'verdict': 'malicious', 'confidence': 90, 'severity': 'CRITICAL', 'mitre_ttps': [], 'recommended_action': 'Watch it'})
+        ch = panel(Voice('l1', 'malicious'), Voice('l2', 'malicious'), v).analyze(Event('HIGH'))['challenge']
+        self.assertEqual(ch['changed'], [])                       # that list stays what it was: verdict changes only
+        self.assertEqual(ch['shifts'], [{'ai': 'l3', 'severity': ['CRITICAL', 'MEDIUM'], 'confidence': [90, 60],
+                                         'mitre_ttps': [[], ['T1046']], 'recommended_action': ['Watch it', 'Block it']}])
+        self.assertEqual((ch['before']['severity'], ch['after']['severity']), ('HIGH', 'HIGH'))
+
+    def test_messy_answers_do_not_break_the_record_of_changes(self):
+        import panel_rules
+        a = {'ai': 'x', 'verdict': 'Malicious ', 'severity': 'high', 'confidence': '80', 'mitre_ttps': 'T1', 'recommended_action': None}
+        b = {'ai': 'x', 'verdict': 'malicious', 'severity': 'HIGH', 'confidence': 80.4, 'mitre_ttps': [['T1'], 3], 'recommended_action': '  '}
+        self.assertEqual(panel_rules.answer_changes(a, b), {})
 
     def test_no_time_left_skips_the_round(self):
         import time
@@ -270,6 +306,16 @@ class Report(unittest.TestCase):
         for part in ('# Incident report: finding 4', '## Read this first', '## What each model said', 'l3 (benign -> malicious)',
                      '## What this network says', '## Proposed fix', 'Block the address.', 'awaiting_approval'):
             self.assertIn(part, md)
+
+    def test_the_report_shows_why_the_round_ran_and_the_smaller_changes(self):
+        import copy
+        import incident_report
+        v = copy.deepcopy(self.verdict)
+        v['consensus']['challenge'] = {'ran': True, 'asked': 3, 'answered': 3, 'changed': [], 'because': 'the panel rated it high',
+                                       'shifts': [{'ai': 'l2', 'severity': ['HIGH', 'MEDIUM'], 'confidence': [90, 60]}]}
+        md = incident_report.to_markdown(incident_report.build({'id': 4, 'type': 'x', 'ai_verdict': json.dumps(v)}))
+        self.assertIn('no verdict changed. Run because the panel rated it high.', md)
+        self.assertIn('l2: severity HIGH -> MEDIUM, confidence 90 -> 60', md)
 
     def test_the_report_names_the_model_families_the_hub_recorded(self):
         import copy
