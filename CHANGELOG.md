@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-28 (v0.1.18): weak verdicts are not reused, and raised findings get a second look
 
 - **A finding the panel raises to high or critical now gets the challenge round.** Only the detector's severity used to count, so a
   medium finding the models themselves called critical had no second look. These findings take longer to judge.
