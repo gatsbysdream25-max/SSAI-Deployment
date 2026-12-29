@@ -81,6 +81,18 @@ class Reusable(unittest.TestCase):
                     cons(n='many')):
             self.assertFalse(R.reusable_consensus(bad), bad)
 
+    def test_a_degraded_or_injection_flagged_verdict_is_not_reusable_even_when_every_model_answered(self):
+        self.assertTrue(R.reusable_consensus(cons(quorum={'complete': True, 'degraded': False, 'injection': []})))
+        self.assertFalse(R.reusable_consensus(cons(quorum={'complete': True, 'degraded': True})))
+        self.assertFalse(R.reusable_consensus(cons(quorum={'complete': True, 'degraded': False, 'injection': ['ignore previous']})))
+
+    def test_a_low_or_unreadable_confidence_is_not_reusable(self):
+        for good in (R.MIN_CONFIDENCE, 93, '80'):
+            self.assertTrue(R.reusable_consensus(cons(confidence=good)), good)
+        for bad in (0, 5, R.MIN_CONFIDENCE - 1, 'high', None, float('nan'), float('inf')):
+            self.assertFalse(R.reusable_consensus(cons(confidence=bad)), bad)
+        self.assertTrue(R.reusable_consensus(cons()))                    # a record from before confidence was kept
+
     def test_ttls_favour_keeping_malicious_longer(self):
         self.assertGreater(R.ttl_seconds('malicious'), R.ttl_seconds('benign'))
         self.assertGreaterEqual(R.ttl_seconds('benign'), R.ttl_seconds('suspicious'))
@@ -110,6 +122,15 @@ class Cache(unittest.TestCase):
         self.assertNotIn('recalled_from', original)                      # the remembered answer itself is untouched
         self.assertNotIn('recalled_from', self.c._data['http://evil.example.com/a']['consensus'])
         self.assertEqual(self.c.stats()['hits'], 1)
+
+    def test_changing_the_answer_after_it_was_remembered_does_not_change_the_memory(self):
+        original = cons(quorum={'complete': True})
+        self.c.put('http://evil.example.com/a', 'u', original, 7)
+        original['quorum']['level'] = 'Low'
+        original['verification'] = {'status': 'disputed'}
+        hit = self.c.get('http://evil.example.com/a', 'u')
+        self.assertEqual(hit['quorum'], {'complete': True})
+        self.assertNotIn('verification', hit)
 
     def test_expiry_depends_on_the_verdict(self):
         self.c.put('http://evil.example.com/a', 'u', cons('malicious'), 1)

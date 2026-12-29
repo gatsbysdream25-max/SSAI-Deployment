@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **A verdict that needs a person is no longer reused.** The panel's earlier verdict on the same address was reused even when it was
+  marked degraded, flagged for possible prompt injection, or below 50% confidence. The panel is now asked again.
+- **A disputed verdict no longer slips into memory.** It was remembered before the independent check ran, so it could be reused until
+  the agents restarted. It is now remembered only after the check.
+
 ## 2026-12-25 (v0.1.17): the dashboard shows which version it runs
 
 - **Version number on the dashboard**, beside the name. For a signed-in admin it also says when a newer release is out, and

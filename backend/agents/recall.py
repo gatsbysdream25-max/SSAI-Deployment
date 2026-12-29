@@ -12,8 +12,9 @@ What counts as "the same indicator":
   * a masked indicator ("192.168.xxx.xxx") identifies nothing, so it has no key and is never recalled.
 
 A verdict is remembered only for as long as it is likely to stay true: a malicious verdict for a week, a
-suspicious or benign one for hours (sites get compromised, hosts get cleaned up). Nothing here calls a network
-or the database, so it is cheap to test and safe to call from any agent thread.
+suspicious or benign one for hours (sites get compromised, hosts get cleaned up). A verdict that needs a person
+(degraded, stand-in panel, possible prompt injection, disputed) or that the panel was unsure of is never reused.
+Nothing here calls a network or the database, so it is cheap to test and safe to call from any agent thread.
 """
 import ipaddress
 import json
@@ -33,6 +34,7 @@ _DOMAIN = re.compile(r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
 _HOSTPORT = re.compile(r'^(?P<host>[^\s:/]+):(?P<port>\d{1,5})$')
 _DEFAULT_PORTS = {'http': 80, 'https': 443, 'ftp': 21}
 MAX_INDICATOR_LEN = 2048
+MIN_CONFIDENCE = 50          # below this the panel itself calls a verdict "Low confidence" (panel_rules._quorum): ask again, don't replay
 
 
 def _env_seconds(name, default):
@@ -153,6 +155,14 @@ def reusable_consensus(consensus):
     quorum = consensus.get('quorum')
     if isinstance(quorum, dict) and quorum.get('complete') is False:
         return False                      # part of the panel did not answer: one model's thin verdict must not be replayed for days
+    if isinstance(quorum, dict) and (quorum.get('degraded') or quorum.get('injection')):
+        return False                      # too few models or makers, or text addressed to the AI: a person looks, nothing is replayed
+    if 'confidence' in consensus:         # absent only in old records
+        try:
+            if not MIN_CONFIDENCE <= float(consensus['confidence']) <= 100:
+                return False
+        except (TypeError, ValueError):
+            return False
     if consensus.get('panel_mode') == 'fallback':
         return False
     verification = consensus.get('verification')
@@ -240,6 +250,7 @@ class RecallCache:
         if key is None or not reusable_consensus(consensus):
             return False
         at = self._clock() if at is None else at
+        consensus = copy.deepcopy(consensus)                    # later changes to the caller's copy must not reach the memory
         with self._lock:
             old = self._data.get(key)
             if old is not None and old['at'] > at:              # never replace a newer answer with an older one

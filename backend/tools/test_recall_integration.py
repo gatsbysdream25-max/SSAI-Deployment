@@ -109,6 +109,40 @@ class AgentReuse(unittest.TestCase):
         self.assertFalse(a.recall.put('http://evil.example.com/x', 'u', cons(recalled_from=3), 5))
 
 
+class RememberedAfterTheCheck(unittest.TestCase):
+    """A verdict enters memory only after the independent check, so a disputed one is never replayed (2026-12-28)."""
+    URL = 'http://evil.example.com/x'
+
+    def judge(self, status, reused=None):
+        a = make_agent()
+        a._fail_counts = {}
+        a.saved = []
+        a._check_local_evidence = lambda threat, consensus, flow: None
+        a._save_verdict = lambda threat, merged, consensus: a.saved.append(consensus)
+
+        class Swarm:
+            def analyze(self, event, deadline=None):
+                return cons(confidence=90, quorum={'complete': True, 'degraded': False})
+
+            def verify(self, event, consensus):
+                consensus['verification'] = {'status': status}
+                return consensus
+        a.swarm = Swarm()
+        a._judge_one({'id': 1, 'url': self.URL, 'type': 'malware-url', 'severity': 'high'}, {}, reused)
+        self.assertEqual(len(a.saved), 1)
+        return a.recall.get(self.URL, 'malware-url', exclude_id=2)
+
+    def test_a_disputed_verdict_is_not_remembered(self):
+        self.assertIsNone(self.judge('disputed'))
+
+    def test_a_confirmed_verdict_is_remembered_with_its_check(self):
+        got = self.judge('confirmed')
+        self.assertEqual((got['recalled_from'], got['verification']['status']), (1, 'confirmed'))
+
+    def test_a_reused_verdict_is_not_remembered_again(self):
+        self.assertIsNone(self.judge('confirmed', reused=cons(recalled_from=9)))
+
+
 class Endpoint(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -167,6 +201,13 @@ class Endpoint(unittest.TestCase):
             self.assertFalse(self.get(url=u, category='u')['found'], u)
         self.assertFalse(self.get(url='http://own.example.com/', category='u', exclude_id=str(own))['found'])
         self.assertTrue(self.get(url='http://own.example.com/', category='u')['found'])
+
+    def test_degraded_injection_flagged_and_unsure_rows_are_not_returned(self):
+        for n, extra in enumerate(({'quorum': {'complete': True, 'degraded': True}},
+                                   {'quorum': {'complete': True, 'injection': ['x']}}, {'confidence': 5})):
+            url = f'http://weak{n}.example.com/x'
+            self.add(url, 'malware-url', cons(**extra))
+            self.assertFalse(self.get(url=url, category='malware-url')['found'], extra)
 
     def test_no_url_lists_recent_consensus_rows_only(self):
         self.add('http://a.example.com/', 'u', cons())

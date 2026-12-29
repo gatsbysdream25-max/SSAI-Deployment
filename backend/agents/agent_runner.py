@@ -2227,6 +2227,8 @@ class SwarmConsensusAgent(BaseAgent):
         # are the tier-one verdict this escalation is building on top of.
         if hasattr(self, 'lineage') and 'recalled_from' not in consensus:
             self.lineage.stamp(consensus, self._intel_state())
+        if reused is None:                           # only now: before the independent check a disputed verdict looks sound
+            self.recall.put(threat.get('url'), threat.get('type'), consensus, threat.get('id'))
         merged = dict(existing_verdict)
         merged.pop('panel_status', None)             # an earlier "gave up" note no longer applies once there is a verdict
         merged['consensus'] = consensus
@@ -2249,7 +2251,6 @@ class SwarmConsensusAgent(BaseAgent):
                 flow.enter('challenged', changed=len(challenge.get('changed') or []))
             else:
                 flow.skip('challenged', challenge.get('why') or 'not run')
-            self.recall.put(threat.get('url'), threat.get('type'), consensus, threat.get('id'))
         return consensus
 
     def _count_failure(self, threat):
