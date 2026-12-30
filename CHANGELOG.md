@@ -13,7 +13,10 @@
 - The dashboard tile "AI Analyzed" is now **"AI Panel Judged"** and counts only findings the panel voted on.
 - "Full protection" is no longer claimed for any level.
 - **A full panel keeps one model back to check its verdict.** When every model voted, nobody was left to give an outside opinion. With four
-  or more makers, the weakest local voter now checks instead of voting. If a voter stays silent, it votes after all.
+  or more makers, a local voter now checks instead of voting: the weakest one that can recognise a harmless finding. If a
+  voter stays silent, it votes after all.
+- **Harmless findings are recognised more often.** One model in three saying benign is now enough, but only when no model says malicious, at
+  least three answered and the evidence holds no text aimed at the AI. Unless the independent check agrees, the finding stays in view.
 - **A model that keeps running out of time rests for two hours** after three timeouts in a row, then gets another chance. Every verdict
   used to wait the full time limit for it and was then marked degraded.
 - The independent check no longer goes first to a model that just failed to answer the same finding.

@@ -36,7 +36,8 @@ class VerdictRule(unittest.TestCase):
         (('malicious', 'malicious', 'benign'), 'malicious'),
         (('malicious', 'benign', 'benign'), 'benign'),                    # one alarmist cannot flag it
         (('suspicious', 'benign', 'benign'), 'benign'),                   # THE FIX: one hedger no longer wins
-        (('suspicious', 'suspicious', 'benign'), 'suspicious'),
+        (('suspicious', 'suspicious', 'benign'), 'benign'),               # 2026-12-30: a third says benign, nobody malicious
+        (('suspicious', 'suspicious', 'suspicious', 'benign'), 'suspicious'),
         (('malicious', 'suspicious', 'benign'), 'suspicious'),
         (('malicious', 'suspicious', 'suspicious'), 'suspicious'),        # only 1 of 3 is a firm "malicious"
         (('malicious', 'benign'), 'suspicious'),                          # 1-1 split leans toward caution
@@ -208,9 +209,9 @@ class WeightsFile(unittest.TestCase):
         self.assertEqual(swarm.load_weights(), {'groq': 0.5})
 
     def test_consensus_uses_the_file_by_default(self):
-        panel = [vote('benign', ai='groq'), vote('suspicious', ai='hf'), vote('suspicious', ai='hermes')]
+        panel = [vote('benign', ai='groq'), vote('suspicious', ai='hf'), vote('suspicious', ai='hermes'), vote('suspicious', ai='mistral')]
         self.assertEqual(swarm.AiSwarmAnalyzer._consensus(panel)['consensus_verdict'], 'suspicious')      # no file yet
-        self.write({'provisional': False, 'weights': {'groq': {'weight': 1.0}, 'hf': {'weight': 0.2}, 'hermes': {'weight': 0.2}}})
+        self.write({'provisional': False, 'weights': {'groq': {'weight': 1.0}, 'hf': {'weight': 0.2}, 'hermes': {'weight': 0.2}, 'mistral': {'weight': 0.2}}})
         self.assertEqual(swarm.AiSwarmAnalyzer._consensus(panel)['consensus_verdict'], 'benign')
 
 

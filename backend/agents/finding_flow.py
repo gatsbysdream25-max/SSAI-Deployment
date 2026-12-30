@@ -102,6 +102,10 @@ def final_state(consensus: dict) -> str:
         return "needs_person"                 # a threat feed and the panel disagree
     verdict = consensus.get("consensus_verdict")
     if verdict == "benign":
+        votes = consensus.get("votes") if isinstance(consensus.get("votes"), dict) else {}
+        benign, flagged = int(votes.get("benign") or 0), int(votes.get("malicious") or 0) + int(votes.get("suspicious") or 0)
+        if flagged and flagged >= benign and verification.get("status") != "confirmed":
+            return "reported"                 # most models did not say benign and no outside model agreed: keep it in view
         return "logged_only"
     severe = str(consensus.get("consensus_severity") or "").upper() in ("CRITICAL", "HIGH")
     strong = int(consensus.get("confidence") or 0) >= 80 and int(consensus.get("ai_count") or 0) >= 2     # the same bar remediation_queue.py uses to propose a block (its defaults: confidence 80, two models)

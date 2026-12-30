@@ -1154,10 +1154,13 @@ class AiSwarmAnalyzer:
         if not verifier_enabled() or verifier_ids():
             return primary, None
         try:
-            if voters.reserves(self._providers, primary, primary, lambda p: self._may_stand_in(p, weights, overrides)):
+            if any(map(voters.recognises_harmless,
+                       voters.reserves(self._providers, primary, primary, lambda p: self._may_stand_in(p, weights, overrides)))):
                 return primary, None
             best = None
             for p in primary:
+                if not voters.recognises_harmless(p):
+                    continue                                                          # it would dispute every harmless finding
                 rest = [q for q in primary if q is not p]
                 families = {voters.provider_family(q) for q in rest}
                 local = sum(map(_is_local_provider, rest))
@@ -1198,7 +1201,8 @@ class AiSwarmAnalyzer:
             if more is None:
                 return result, primary
             everyone = primary + extra
-            joined = self._consensus(answers + list(more.get("_answers") or []), weights=weights, panel=[p.name for p in everyone])
+            joined = self._consensus(answers + list(more.get("_answers") or []), weights=weights, panel=[p.name for p in everyone],
+                                     strict=bool(injection_guard.scan(self._raw_threat_json(threat_event))))
             joined["models"] = {**(result.get("models") or {}), **(more.get("models") or {})}
             joined.update(panel_mode="primary", reserves=[p.name for p in extra],
                           _answers=answers + list(more.get("_answers") or []))
@@ -1299,7 +1303,7 @@ class AiSwarmAnalyzer:
                    for a in answers if a.get("ai") in revised and str(a.get("verdict")).lower() != str(revised[a["ai"]].get("verdict")).lower()]
         shifts = [{"ai": a["ai"], **moved} for a in answers if a.get("ai") in revised
                   for moved in [answer_changes(a, revised[a["ai"]])] if moved]
-        after = self._consensus(now_answers, weights=weights, panel=[p.name for p in providers])
+        after = self._consensus(now_answers, weights=weights, panel=[p.name for p in providers], strict=bool(injection_guard.scan(raw_json)))
         after["models"], after["panel_mode"] = first.get("models"), first.get("panel_mode")
         if first.get("reserves"):
             after["reserves"] = first["reserves"]
@@ -1372,8 +1376,10 @@ class AiSwarmAnalyzer:
             if not reserved:                                                 # an installed model that passed the exam but has no seat
                 pool += voters.reserves(self._providers, pool, [p for p in self._providers if p.name in voted],
                                         lambda p: self._may_stand_in(p, weights, overrides))
-            pool = [p for p in pool if model_key(p) not in asked]            # the same model under another name is no second opinion
+            pool = [p for p in pool if p.name not in voted and model_key(p) not in asked]            # the same model under another name is no second opinion
             silent = set((consensus.get("quorum") or {}).get("dropped") or [])
+            if not reserved:
+                pool = [p for p in pool if voters.recognises_harmless(p)] or pool
             pool = [p for p in pool if p.name not in silent] or pool         # it just failed to answer this very finding: others first
             chosen = verifier.pick(pool, consensus, self._providers, prefer_local=_is_local_provider)
             if chosen is None:
@@ -1455,7 +1461,7 @@ class AiSwarmAnalyzer:
         results = [r for r in results if vote_problem(r) is None]      # belt and braces: _safe_call already abstains
         if not results:
             return None
-        out = self._consensus(results, weights=weights, panel=[p.name for p in providers])
+        out = self._consensus(results, weights=weights, panel=[p.name for p in providers], strict=bool(injection_guard.scan(threat_json)))
         # Lineage: the exact model behind every answer, so a verdict can be traced to a model version later.
         by_name = {p.name: p for p in providers}
         out["models"] = {r.get("ai"): getattr(by_name.get(r.get("ai")), "model", None) for r in results}
@@ -1558,7 +1564,8 @@ class AiSwarmAnalyzer:
             return provider.analyze(prompt)
 
     @staticmethod
-    def _consensus(results: List[dict], weights: Optional[Dict[str, float]] = None, panel: Optional[List[str]] = None) -> dict:
+    def _consensus(results: List[dict], weights: Optional[Dict[str, float]] = None, panel: Optional[List[str]] = None,
+                   strict: bool = False) -> dict:
         """Weighted majority rule (majority since 2026-09-19; weights optional).
 
         The old rule let ANY single "suspicious" vote turn the panel's answer into "suspicious", so a model
@@ -1567,7 +1574,7 @@ class AiSwarmAnalyzer:
 
         verdict   malicious  : more than half the vote weight says malicious
                   suspicious : at least half says malicious-or-suspicious (a tie leans toward caution)
-                  benign     : otherwise
+                  benign     : otherwise, or a third say benign and none malicious (not with `strict`; see decide_verdict)
         Weights (see load_weights) let measured-reliable providers outvote hedgers. Severity, confidence,
         action and MITRE tags come only from providers agreeing with the verdict; `votes` (raw counts) and
         `agreement` (share of vote weight) show how contested the answer was.
@@ -1581,7 +1588,7 @@ class AiSwarmAnalyzer:
         n = len(results)
         verdicts = [verdict_of(r) for r in results]
         pairs = [vote_weight_pair(weights, r) for r in results]
-        consensus_verdict, agreeing, ws, total = decide_verdict(verdicts, pairs)
+        consensus_verdict, agreeing, ws, total = decide_verdict(verdicts, pairs, strict)
         mal, sus = verdicts.count("malicious"), verdicts.count("suspicious")
         ben = n - mal - sus
 

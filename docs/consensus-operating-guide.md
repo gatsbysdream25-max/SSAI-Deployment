@@ -76,9 +76,13 @@ vote, but they count as one towards the 3 a full verdict needs. The list is in
 **Stand-ins.** When too few voters answer, installed models that passed but are not on the panel are asked, unless a person
 switched them off. They are listed under `reserves` in the verdict. A model that did not pass is never used to make up the number.
 
-**The checker.** With voters from four or more makers, the weakest local one is held back and asked afterwards, without seeing the
+**The checker.** With voters from four or more makers, the weakest local one that can recognise harmless findings is held back and asked afterwards, without seeing the
 verdict, so there is an outside opinion. It votes after all when another voter stays silent. `SSAI_VERIFIER_PROVIDER` reserves a model of your
 choice instead; `SSAI_VERIFIER=0` switches checking off.
+
+**Benign by a third.** Small models often say *suspicious* when unsure. So a finding is benign when at least a third of three or more
+models say so and none says malicious. This never applies when the evidence contains text aimed at the AI. If most models did not say
+benign, the finding is only filed quietly when the independent check agrees; otherwise it stays in view.
 
 **Too slow.** A model that runs out of time three times in a row rests for two hours and is then tried again. Settings shows it as
 resting. If it keeps happening, that machine needs a smaller model.

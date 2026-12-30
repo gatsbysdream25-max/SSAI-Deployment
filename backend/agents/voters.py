@@ -447,6 +447,14 @@ def exam_score(provider, exams: Optional[dict] = None) -> int:
     return ((s["result"] or {}).get("marks") or {}).get("exact") or 0
 
 
+def recognises_harmless(provider, exams: Optional[dict] = None) -> bool:
+    """Whether this voice called at least a quarter as many exam findings benign as there were harmless ones. One that never says
+    benign is no use as a checker: it disputes every harmless finding (2026-12-30: granite4.1:3b and mistral, 0 of 19)."""
+    s = standing(provider.name, _model_of(provider), getattr(provider, "digest", None), exams)
+    marks = (s["result"] or {}).get("marks") or {}
+    return ((marks.get("said") or {}).get("benign") or 0) * 4 >= (marks.get("harmless") or 0) > 0
+
+
 def reserves(providers: List, primary: List, answered: List, usable) -> List:
     """Installed models that passed the exam but are not on the panel: asked only when too few voters answered. The best one of
     each family that has not answered yet. `usable(p)` is the panel's own rule (local, not switched off by a person ...)."""

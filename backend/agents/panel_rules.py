@@ -210,12 +210,20 @@ def vote_weight_pair(weights: dict, result: dict):
         return 1.0, 1.0
 
 
-def decide_verdict(verdicts: List[str], pairs: List[tuple]):
+MIN_FOR_LONE_BENIGN = 3        # answers needed before a minority can call a finding harmless
+
+
+def decide_verdict(verdicts: List[str], pairs: List[tuple], strict: bool = False):
     """Which verdict wins. Returns (verdict, the votes that agree with it, the weights that decided it, their total).
 
         malicious  : more than half of the (capped) firm weight says malicious
         suspicious : at least half of the flag weight says malicious-or-suspicious (a tie leans toward caution)
-        benign     : otherwise
+        benign     : otherwise, and also when NO model says malicious and at least a third of the flag weight says benign
+                     (3 or more answers; never with `strict`, which is for evidence that talks to the AI)
+
+    The last part is from 2026-12-30. Several small models never answer "benign", they say "suspicious" when unsure, so harmless
+    findings were almost never recognised. On 90 test findings it recognised more of them for every line-up tried, and no attack or
+    unclear finding was called benign. finding_flow.final_state keeps such a verdict in view until the independent check agrees.
     """
     n = len(verdicts)
     firm = [f for f, _ in pairs]
@@ -230,7 +238,9 @@ def decide_verdict(verdicts: List[str], pairs: List[tuple]):
     flagged = sum(g for g, v in zip(flag, verdicts) if v in ("malicious", "suspicious"))
     if mal_f > firm_total / 2:
         return "malicious", {"malicious"}, firm, firm_total
-    if flagged > 0 and flagged >= flag_total / 2:
+    lone_benign = (not strict and n >= MIN_FOR_LONE_BENIGN and "malicious" not in verdicts
+                   and flag_total - flagged >= flag_total / 3 - 1e-9)
+    if flagged > 0 and flagged >= flag_total / 2 and not lone_benign:
         return "suspicious", {"malicious", "suspicious"}, flag, flag_total
     return "benign", {"benign"}, flag, flag_total
 
