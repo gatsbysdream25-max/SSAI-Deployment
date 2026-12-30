@@ -268,8 +268,15 @@ def health():
 
 @app.route("/")
 def root():
-    """Plain index of the API (name, version, main endpoints) for anyone who opens the server's base address."""
-    return jsonify({
+    """The server's base address: a browser goes to the dashboard, a program gets a plain index of the API."""
+    accept = request.accept_mimetypes
+    # A browser names text/html itself. curl and most programs send */* or nothing, and must keep getting JSON.
+    html = max((q for kind, q in accept if kind.lower() == 'text/html'), default=0)
+    if html and html >= accept['application/json']:
+        resp = redirect('/dashboard')
+        resp.headers.add('Vary', 'Accept')
+        return resp
+    resp = jsonify({
         "message": "SwarmSentinel Backend API",
         "patent":  "Provisional Filed 2026-02-22",
         "endpoints": [
@@ -278,6 +285,8 @@ def root():
             "/api/signal", "/api/signal/feed", "/api/status/", "/health",
         ],
     })
+    resp.headers.add('Vary', 'Accept')
+    return resp
 
 
 @app.route("/api/stats", methods=["GET"])

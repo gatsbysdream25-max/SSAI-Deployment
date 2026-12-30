@@ -320,5 +320,25 @@ class Cli(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o600)
 
 
+class BareAddress(unittest.TestCase):
+    """(2026-12-30) http://HUB:5000 with nothing after it showed a person only the API's JSON text."""
+    def get(self, accept, **kw):
+        import app as appmod
+        return appmod.app.test_client().get('/', headers={'Accept': accept} if accept else {}, **kw)
+
+    def test_a_browser_is_sent_to_the_dashboard(self):
+        for accept in ('text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'text/html'):
+            r = self.get(accept)
+            self.assertEqual((r.status_code, r.headers.get('Location')), (302, '/dashboard'), accept)
+            self.assertIn('Accept', [v.strip() for v in r.headers.get('Vary', '').split(',')])
+
+    def test_programs_still_get_the_api_index(self):
+        for accept in (None, '*/*', 'application/json', 'application/json, text/html;q=0.5', 'text/html;q=0'):
+            r = self.get(accept)
+            self.assertEqual(r.status_code, 200, accept)
+            self.assertIn('/api/threats/', r.get_json()['endpoints'])
+            self.assertIn('Accept', [v.strip() for v in r.headers.get('Vary', '').split(',')])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
