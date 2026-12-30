@@ -21,6 +21,8 @@
   used to wait the full time limit for it and was then marked degraded.
 - **An update no longer raises a medium alert about SwarmSentinel's own `app.py`.** When the version changed and the file is exactly the one that
   release ships, it is recorded as low. Any other change to it still alerts.
+- **Dismissing a "file changed" finding no longer hides the next change to that file.** A new change, unless it is a low one, opens it again.
+- A finding that comes back more serious now shows the new description, not the text of the milder one.
 - The coverage card no longer calls the AI panel or its checker "working" when they had nothing to do yet: it says "ready".
 - The independent check no longer goes first to a model that just failed to answer the same finding.
 

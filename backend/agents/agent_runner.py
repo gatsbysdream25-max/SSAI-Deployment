@@ -2812,7 +2812,7 @@ class HostHealthAgent(BaseAgent):
         version, shipped = self._installed_release(p)
         if version in ('unknown', self._release) or digest != shipped:
             return None
-        return f'{p} was replaced by a SwarmSentinel update ({self._release or "an earlier version"} to {version}); it matches that release'
+        return f'{p} is the file that release ships: replaced by a SwarmSentinel update ({self._release or "an earlier version"} to {version})'
 
     def _content_change(self, p, st, old, sig, digest):
         """A watched file's contents changed. Returns (severity, description) to report, or None when change_evidence proves

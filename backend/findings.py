@@ -91,13 +91,25 @@ def more_severe(new_severity, old_severity) -> bool:
     return _RANK.get(str(new_severity or '').lower(), 0) > _RANK.get(str(old_severity or '').lower(), 0)
 
 
+# Sent only when a watched file differs from last time, so a repeat is a NEW change, not the old one seen again.
+NEW_EVENT_TYPES = frozenset({'file-modification', 'persistence-change'})
+
+
+def _reopens(threat, new_severity) -> bool:
+    """More severe than what the person decided about, or a new change to a watched file (not a low one, such as our own update).
+    Before 2026-12-30 dismissing "app.py changed" after an update also hid any later tampering with it."""
+    if more_severe(new_severity, threat.severity):
+        return True
+    return threat.type in NEW_EVENT_TYPES and more_severe(new_severity, 'low')
+
+
 def reopen_escalated(threat, new_severity, now: datetime) -> bool:
     """A repeat of a DISMISSED or RESOLVED finding. It stays quiet (only counted) unless it is now MORE severe than when the
     person decided: then it is active again at the new severity and reported, because the decision was made about something
     milder (a low 'port open' dismissed months ago must not hide a critical report about the same port). Returns True when
-    it was reopened. A 'blocked' finding is never reopened here: that status is what keeps its block in place."""
+    it was reopened. A new change to a watched file also reopens it (_reopens). A 'blocked' finding is never reopened here: that status is what keeps its block in place."""
     sighted(threat, now)
-    if threat.status not in ('dismissed', 'resolved') or not more_severe(new_severity, threat.severity):
+    if threat.status not in ('dismissed', 'resolved') or not _reopens(threat, new_severity):
         return False
     threat.status = 'active'
     threat.severity = str(new_severity).lower()

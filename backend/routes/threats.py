@@ -233,6 +233,8 @@ def _record_repeat(existing, threat, now):
         # Seen recently: stay quiet, note the sighting. Still active after the severity's interval: report it
         # again, with the count and how long it has been going (a re-alert), so an ongoing attack is not silenced.
         decision = findings.observe(existing, threat.severity, now)
+        if decision['reason'] == 'escalated' or (threat.type in findings.NEW_EVENT_TYPES and threat.severity == existing.severity):
+            existing.description = threat.description or existing.description      # the text must be about what is reported now
         db.session.commit()
         out = {'success': True, 'threat': existing.to_dict(), 'deduped': True,
                'realert': decision['realert'], 'reason': decision['reason']}
@@ -244,7 +246,9 @@ def _record_repeat(existing, threat, now):
         # active finding for an address that was already blocked. A dismissed or resolved one comes back only when it is
         # now more severe than what the person decided about (findings.reopen_escalated).
         previous = existing.status
+        milder = existing.severity
         if findings.reopen_escalated(existing, threat.severity, now):
+            existing.description = threat.description or existing.description
             db.session.commit()
             from app import _AUDIT_PATH
             import remediation
@@ -253,7 +257,8 @@ def _record_repeat(existing, threat, now):
                               by='escalation', ip=None)
             return jsonify({'success': True, 'threat': existing.to_dict(), 'deduped': True, 'realert': True,
                             'reason': 'escalated', 'reopened_from': previous,
-                            'message': f'Reopened: it was {previous} as a milder finding and is now {existing.severity}'}), 200
+                            'message': (f'Reopened: it was {previous} as a milder finding and is now {existing.severity}' if existing.severity != milder
+                                        else f'Reopened: it was {previous}, and the file has changed again')}), 200
         if previous in watch.FIXED:
             # Watch after a fix (watch.py): count a return while the watch lasts; a resolved finding that keeps coming back
             # is put back in front of a person. A blocked one is only counted: its block is still doing the work.

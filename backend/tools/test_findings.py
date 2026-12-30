@@ -230,6 +230,29 @@ class Api(unittest.TestCase):
         self.c.put(f"/api/threats/{t['id']}", json={'status': 'dismissed'}, headers={'X-API-Key': KEY})
         self.assertTrue(self.post(severity='critical').get_json().get('suppressed'))       # dismissed again as critical: quiet
 
+    def test_a_finding_that_got_worse_is_described_as_it_is_now(self):
+        """(2026-12-30) Tampering with app.py after an update was raised to medium but still said it matched the release."""
+        f = dict(type='file-modification', url='/opt/x/app.py')
+        self.post(**f, severity='low', description='replaced by an update')
+        self.post(**f, severity='medium', description='contents changed')
+        self.assertEqual([(r.severity, r.description) for r in self.rows()], [('medium', 'contents changed')])
+        self.post(**f, severity='low', description='replaced by an update')
+        self.assertEqual(self.rows()[0].description, 'contents changed')                  # a milder repeat does not rewrite it
+        t = self.post(url='other', severity='low', description='mild').get_json()['threat']
+        self.c.put(f"/api/threats/{t['id']}", json={'status': 'dismissed'}, headers={'X-API-Key': KEY})
+        self.assertEqual(self.post(url='other', severity='high', description='serious').get_json()['threat']['description'], 'serious')
+
+    def test_a_new_change_to_a_file_comes_back_after_the_last_one_was_dismissed(self):
+        f = dict(type='file-modification', url='/opt/x/app.py')
+        t = self.post(**f, description='first change').get_json()['threat']
+        for status in ('dismissed', 'resolved'):
+            self.c.put(f"/api/threats/{t['id']}", json={'status': status}, headers={'X-API-Key': KEY})
+            self.assertTrue(self.post(**f, severity='low', description='an update').get_json().get('suppressed'), status)
+            j = self.post(**f, description=f'changed after {status}').get_json()
+            self.assertEqual((j.get('realert'), j['threat']['status'], j['threat']['description']), (True, 'active', f'changed after {status}'))
+            self.assertIn('changed again', j['message'])
+        self.assertEqual(len(self.rows()), 1)
+
     def test_a_repeat_of_a_blocked_finding_is_counted_not_made_into_a_new_one(self):
         """(2026-11-28) It used to become a NEW active finding for an address that was already blocked."""
         t = self.post(type='malware-url', url='http://203.0.113.50/x').get_json()['threat']
