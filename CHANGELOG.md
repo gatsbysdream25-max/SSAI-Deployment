@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: a Settings page you can read
+## 2026-12-30 (v0.1.20): a Settings page you can read
 
 - **Settings is now eight sections with a menu**, one shown at a time, instead of one very long page. Overview shows the four things to
   know at a glance. Links to a section (`/settings#machines`) can be saved.
