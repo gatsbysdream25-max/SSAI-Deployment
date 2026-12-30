@@ -305,7 +305,7 @@ function buildCard(p) {
                   : 'cost-credit';
 
   const statusBadge = (p.active && p.enabled && p.resting)
-    ? `<span class="status-badge inactive" title="Out of credits or quota: not voting. Checked again automatically."><span class="status-dot"></span>RESTING (${esc(p.resting.kind)})</span>`
+    ? `<span class="status-badge inactive" title="Out of credits or quota, or too slow: not voting. Tried again automatically."><span class="status-dot"></span>RESTING (${esc(p.resting.kind)})</span>`
     : (p.active && p.enabled)
     ? `<span class="status-badge active"><span class="status-dot"></span>ACTIVE</span>`
     : (p.active

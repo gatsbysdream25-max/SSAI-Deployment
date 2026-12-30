@@ -12,6 +12,11 @@
   they run. Six jobs that were missing are listed, and two more things SwarmSentinel does not do.
 - The dashboard tile "AI Analyzed" is now **"AI Panel Judged"** and counts only findings the panel voted on.
 - "Full protection" is no longer claimed for any level.
+- **A full panel keeps one model back to check its verdict.** When every model voted, nobody was left to give an outside opinion. With four
+  or more makers, the weakest local voter now checks instead of voting. If a voter stays silent, it votes after all.
+- **A model that keeps running out of time rests for two hours** after three timeouts in a row, then gets another chance. Every verdict
+  used to wait the full time limit for it and was then marked degraded.
+- The independent check no longer goes first to a model that just failed to answer the same finding.
 
 ## 2026-12-28 (v0.1.18): weak verdicts are not reused, and raised findings get a second look
 

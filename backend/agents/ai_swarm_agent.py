@@ -912,6 +912,11 @@ class AiSwarmAnalyzer:
                     from agents import provider_check
                 cfg = model_config.load()
                 for pid in due:
+                    if (provider_rest.all_resting().get(pid) or {}).get("kind") == provider_rest.TOO_SLOW:
+                        provider_rest.wake(pid)               # one more chance: the next finding shows whether it is fast enough
+                        self.__dict__.setdefault('_slow', {})[pid] = (provider_rest.SLOW_AFTER - 1, 0.0)
+                        log.info(f"AI panel: {pid} was too slow; it is asked about the next finding again")
+                        continue
                     if pid not in cfg:
                         provider_rest.wake(pid)               # no longer configured: nothing to wait for
                         continue
@@ -960,6 +965,7 @@ class AiSwarmAnalyzer:
             self._health.setdefault(name, {'last_error': None, 'last_error_msg': None})
             self._health[name]['last_success'] = datetime.now(timezone.utc).isoformat()
             self.__dict__.setdefault('_failing', {}).pop(name, None)          # the failing spell is over
+            self.__dict__.setdefault('_slow', {}).pop(name, None)
         if provider_rest.wake(name):
             log.info(f"AI panel: {name} answered again and is back on the panel")
 
@@ -999,6 +1005,17 @@ class AiSwarmAnalyzer:
         except Exception as exc:                                         # noqa: BLE001 -- an alert must not break the panel
             log.warning(f"could not raise the alert for AI voice {name}: {type(exc).__name__}: {exc}")
 
+    def _too_slow(self, name: str, now: float) -> bool:
+        """Count timeouts in a row; True when it is time for a rest. One finding can report the same timeout twice (the round's and
+        the request's own), so a second one within 30 seconds is the same."""
+        with self._health_lock:
+            slow = self.__dict__.setdefault('_slow', {})
+            count, last = slow.get(name, (0, 0.0))
+            if last and now - last < 30:
+                return False
+            slow[name] = (count + 1, now)
+            return count + 1 >= provider_rest.SLOW_AFTER
+
     def _record_error(self, name: str, message: str, kind: str = provider_errors.ERROR) -> None:
         """`kind` is one of the names in provider_errors.py (no_credits, bad_key, bad_model, rate_limited, timeout, ...)."""
         with self._health_lock:
@@ -1017,6 +1034,11 @@ class AiSwarmAnalyzer:
         self._maybe_alert_voice_down(name, kind, message, now)
         if kind in provider_rest.REST_KINDS and provider_rest.rest(name, kind, _redact(message)):
             log.warning(f"AI panel: {name} is out of credits/quota [{kind}]: resting until it answers again (checked on a schedule)")
+            return
+        if kind == provider_errors.TIMEOUT and self._too_slow(name, now) and provider_rest.rest(
+                name, provider_rest.TOO_SLOW, f"no answer in time {provider_rest.SLOW_AFTER} times in a row", minutes=provider_rest.SLOW_MINUTES):
+            log.warning(f"AI panel: {name} ran out of time {provider_rest.SLOW_AFTER} times in a row: resting for {provider_rest.SLOW_MINUTES} "
+                        f"minutes, so verdicts do not wait for it (a smaller model or a faster machine helps)")
             return
         if report:
             log.warning(f"DEGRADED: AI provider {name} [{kind}] is not answering: {' '.join(_redact(message).split())[:200]}")
@@ -1095,10 +1117,11 @@ class AiSwarmAnalyzer:
             log.warning(f"AI panel: threat {getattr(threat_event, 'id', '?')} contains text addressed to the AI ({injection}); "
                         f"local models only, and a person must look")
             primary = [p for p in primary if _is_local_provider(p)]           # nothing suspicious is sent to a cloud service
+        primary, checker = self._keep_a_checker(primary, weights, overrides)
         result = self._analyze_with(threat_event, primary, weights) if primary else None
         if result is not None:
             result["panel_mode"] = "primary"
-            result, primary = self._call_reserves(threat_event, result, primary, weights, overrides, deadline)
+            result, primary = self._call_reserves(threat_event, result, primary, weights, overrides, deadline, checker)
             result = self._challenge_round(threat_event, result, primary, weights, deadline)
             result.pop("_answers", None)
             return apply_quorum_policy(result, primary, "primary", injection)
@@ -1123,6 +1146,33 @@ class AiSwarmAnalyzer:
             apply_quorum_policy(result, fallback, "fallback", injection)
         return result
 
+    def _keep_a_checker(self, primary: list, weights: dict, overrides: Dict[str, bool]):
+        """(who votes, who checks the verdict afterwards or None). When every model votes, nobody is left to check the result, and
+        "all agree" has no outside opinion next to it (2026-12-30: 25 of 60 verdicts on one hub). So one voter is held back, but only
+        if the others still make a full panel by themselves and no other installed model could do the checking. If a voter then
+        stays silent, the checker votes after all: a full verdict comes first."""
+        if not verifier_enabled() or verifier_ids():
+            return primary, None
+        try:
+            if voters.reserves(self._providers, primary, primary, lambda p: self._may_stand_in(p, weights, overrides)):
+                return primary, None
+            best = None
+            for p in primary:
+                rest = [q for q in primary if q is not p]
+                families = {voters.provider_family(q) for q in rest}
+                local = sum(map(_is_local_provider, rest))
+                if len(families) < MIN_VOTERS or voters.provider_family(p) in families or local < min(MIN_LOCAL_VOTERS, sum(map(_is_local_provider, primary))):
+                    continue
+                rank = (not _is_local_provider(p), voters.exam_score(p))              # local (it sees the real evidence), then the weakest voter
+                if best is None or rank < best[0]:
+                    best = (rank, p)
+            if best is None:
+                return primary, None
+            return [q for q in primary if q is not best[1]], best[1]
+        except Exception as exc:                                    # noqa: BLE001 -- everybody votes, as before
+            log_degraded("could not keep a model back to check the verdict", exc)
+            return primary, None
+
     def _may_stand_in(self, provider, weights: dict, overrides: Dict[str, bool]) -> bool:
         """A local model nobody switched off, not kept for verifying, not weighted out."""
         return (_is_local_provider(provider) and overrides.get(provider.name) is not False
@@ -1130,7 +1180,7 @@ class AiSwarmAnalyzer:
                 and usage_caps.deployment_allowed(model_config.get(provider.name)))
 
     def _call_reserves(self, threat_event, result: dict, primary: list, weights: dict, overrides: Dict[str, bool],
-                       deadline: Optional[float]):
+                       deadline: Optional[float], checker=None):
         """Too few voters answered: ask installed models that passed the exam (voters.reserves) and count all answers together.
         Returns (result, everyone asked). The first result stands when there is nobody to ask or too little time."""
         answers = list(result.get("_answers") or [])
@@ -1140,8 +1190,10 @@ class AiSwarmAnalyzer:
         if missing <= 0 or (deadline is not None and deadline - time.monotonic() < _ANALYSIS_TIMEOUT / 2):
             return result, primary
         try:
-            extra = self._one_vote_per_model(voters.reserves(self._providers, primary, answered,
-                                                             lambda p: self._may_stand_in(p, weights, overrides)))[:missing]
+            standby = voters.reserves(self._providers, primary, answered, lambda p: self._may_stand_in(p, weights, overrides))
+            if checker is not None:
+                standby = [checker] + [p for p in standby if p is not checker and voters.provider_family(p) != voters.provider_family(checker)]
+            extra = self._one_vote_per_model(standby)[:missing]
             more = self._analyze_with(threat_event, extra, weights) if extra else None
             if more is None:
                 return result, primary
@@ -1315,9 +1367,14 @@ class AiSwarmAnalyzer:
             pool = [p for p in pool if usage_caps.deployment_allowed(model_config.get(p.name))]      # e.g. Kimi never in a bank
             if (consensus.get("quorum") or {}).get("injection"):
                 pool = [p for p in pool if _is_local_provider(p)]            # text addressed to the AI goes to no cloud service
-            voters = set(consensus.get("ai_sources") or [])
-            asked = {model_key(p) for p in self._providers if p.name in voters} - {None}
+            voted = set(consensus.get("ai_sources") or [])
+            asked = {model_key(p) for p in self._providers if p.name in voted} - {None}
+            if not reserved:                                                 # an installed model that passed the exam but has no seat
+                pool += voters.reserves(self._providers, pool, [p for p in self._providers if p.name in voted],
+                                        lambda p: self._may_stand_in(p, weights, overrides))
             pool = [p for p in pool if model_key(p) not in asked]            # the same model under another name is no second opinion
+            silent = set((consensus.get("quorum") or {}).get("dropped") or [])
+            pool = [p for p in pool if p.name not in silent] or pool         # it just failed to answer this very finding: others first
             chosen = verifier.pick(pool, consensus, self._providers, prefer_local=_is_local_provider)
             if chosen is None:
                 hint = "" if reserved else " (reserve one with SSAI_VERIFIER_PROVIDER)"

@@ -76,6 +76,13 @@ vote, but they count as one towards the 3 a full verdict needs. The list is in
 **Stand-ins.** When too few voters answer, installed models that passed but are not on the panel are asked, unless a person
 switched them off. They are listed under `reserves` in the verdict. A model that did not pass is never used to make up the number.
 
+**The checker.** With voters from four or more makers, the weakest local one is held back and asked afterwards, without seeing the
+verdict, so there is an outside opinion. It votes after all when another voter stays silent. `SSAI_VERIFIER_PROVIDER` reserves a model of your
+choice instead; `SSAI_VERIFIER=0` switches checking off.
+
+**Too slow.** A model that runs out of time three times in a row rests for two hours and is then tried again. Settings shows it as
+resting. If it keeps happening, that machine needs a smaller model.
+
 **What the exam does not show.** The findings are invented and few, so a few points of difference between two models mean little. The
 three small models the installer picks agree with the expected answer on 30 of 54 as a panel, the set for a graphics card on 39: none
 of them called an attack benign or a harmless finding malicious.

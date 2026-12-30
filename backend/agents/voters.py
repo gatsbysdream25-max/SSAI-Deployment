@@ -441,6 +441,12 @@ def overview() -> dict:
             "job": progress(), "rules": voter_exam.RULES}
 
 
+def exam_score(provider, exams: Optional[dict] = None) -> int:
+    """How many exam findings this voice got exactly right; 0 when it was never examined."""
+    s = standing(provider.name, _model_of(provider), getattr(provider, "digest", None), exams)
+    return ((s["result"] or {}).get("marks") or {}).get("exact") or 0
+
+
 def reserves(providers: List, primary: List, answered: List, usable) -> List:
     """Installed models that passed the exam but are not on the panel: asked only when too few voters answered. The best one of
     each family that has not answered yet. `usable(p)` is the panel's own rule (local, not switched off by a person ...)."""

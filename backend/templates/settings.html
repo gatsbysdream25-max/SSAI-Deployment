@@ -615,7 +615,7 @@ function modelState(m) {
 
 function modelCard(m) {
   const id = escH(m.id), arg = escH(JSON.stringify([m.id]));
-  const rest = m.resting ? `<div class="hint" style="margin:6px 0;color:var(--yellow,#f5c542)">Resting since ${escH(new Date(m.resting.since).toLocaleString())}: ${escH(m.resting.kind)}. Next automatic check ${escH(new Date(m.resting.next_check).toLocaleString())}. <button class="save-btn" data-on-click="recheckModel" data-args="${arg}">Check now</button></div>` : '';
+  const rest = m.resting ? `<div class="hint" style="margin:6px 0;color:var(--yellow,#f5c542)">Resting since ${escH(new Date(m.resting.since).toLocaleString())}: ${escH(m.resting.kind === 'too_slow' ? 'too slow, it kept running out of time' : m.resting.kind)}. Next automatic check ${escH(new Date(m.resting.next_check).toLocaleString())}. <button class="save-btn" data-on-click="recheckModel" data-args="${arg}">Check now</button></div>` : '';
   const keyRow = m.env_key ? `<div class="field-row"><label>API key</label><input type="password" id="key-${id}" placeholder="${m.active ? 'saved (paste to replace)' : 'paste key'}" autocomplete="off"><button class="save-btn" data-on-click="saveModelKey" data-args="${arg}">Save key</button></div>` : '';
   const link = m.signup_url ? ` · <a href="${escH(m.signup_url)}" target="_blank" rel="noopener">get a key</a>` : '';
   return `<div class="agent-card">
