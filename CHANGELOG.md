@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased: verdicts and coverage say only what is true
+## Unreleased: a Settings page you can read
+
+- **Settings is now eight sections with a menu**, one shown at a time, instead of one very long page. Overview shows the four things to
+  know at a glance. Links to a section (`/settings#machines`) can be saved.
+- **The text is readable.** A normal typeface at 13 to 15 pixels instead of 10 to 13 in a typewriter face, and every colour keeps a
+  contrast of at least 4.5:1 (the grey notes had 3.4:1). Choose a dark or a light theme, or match the device.
+- **Voting models and API keys are one list.** Each model shows whether it votes and why; its key, exam and other actions are under
+  Details. Switched-off models are folded away.
+- Coverage shows each job's state in words, with what needs a look first. Agents are split into on and off, and can be searched.
+- A list that refreshes by itself no longer closes what you opened or wipes a key you are typing.
+
+## 2026-12-30 (v0.1.19): verdicts and coverage say only what is true
 
 - **A finding's severity now needs half of the agreeing models behind it.** A tie between different answers used to go to the highest, so
   one model of three could make a finding critical. Automatic actions go by the most serious rating any agreeing model gave, so

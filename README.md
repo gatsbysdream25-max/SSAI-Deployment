@@ -139,7 +139,7 @@ and survive updates.
 - A full verdict needs **3 answering models from 3 different makers**. When one is silent, an installed stand-in that passed the exam
   is asked instead.
 - **A vote is earned, not given.** Each model takes an exam of 54 labelled findings and votes only if it passes. Add a new model, examine
-  it again or remove it in Settings, Voting models, or with `backend/tools/ai_voters.py`; no restart. Paid voices have daily request and
+  it again or remove it in Settings, AI models, or with `backend/tools/ai_voters.py`; no restart. Paid voices have daily request and
   monthly spend caps. How it works, and what the exam does not show: [docs/consensus-operating-guide.md](docs/consensus-operating-guide.md).
 
 ## API

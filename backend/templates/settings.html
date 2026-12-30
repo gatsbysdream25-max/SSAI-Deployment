@@ -4,243 +4,283 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" href="/static/favicon.ico">
-<title>SwarmSentinel — AI Routing Settings</title>
+<title>Settings - SwarmSentinel</title>
+<script nonce="{{ csp_nonce }}">
+  // Before anything is drawn, so the page does not flash in the other theme.
+  try { document.documentElement.dataset.theme = localStorage.getItem('ssai-theme') || 'dark'; } catch (e) { document.documentElement.dataset.theme = 'dark'; }
+</script>
 <style>
+  /* Text on every surface keeps a contrast of at least 4.5:1 in both themes (test_settings_page.py measures it). */
   :root {
-    --bg:        #0a0e1a;
-    --panel:     #0f1520;
-    --border:    #1e2d40;
-    --cyan:      #00d4ff;
-    --green:     #00ff88;
-    --yellow:    #ffd700;
-    --red:       #ff4444;
-    --text:      #c8d8e8;
-    --text-muted:#5a7080;
-    --card-bg:   #111927;
+    color-scheme: dark;
+    --bg: #12161c; --panel: #1a2029; --raised: #252e3a; --border: #3a4656;
+    --text: #e8edf3; --muted: #b3bfcd; --accent: #7cbcff; --ok: #6fdc9b; --warn: #f4c95d; --bad: #ff9d97;
+    --primary: #1f6fc4; --on-primary: #ffffff;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: 'Courier New', monospace;
-    font-size: 13px;
-    min-height: 100vh;
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3f5f8; --panel: #ffffff; --raised: #e9edf2; --border: #c6cfda;
+    --text: #1a2330; --muted: #4a5868; --accent: #0b57a4; --ok: #0d6334; --warn: #7a4d00; --bad: #a8211a;
+    --primary: #0b57a4; --on-primary: #ffffff;
   }
-  .header {
-    background: var(--panel);
-    border-bottom: 1px solid var(--border);
-    padding: 14px 28px;
-    display: flex;
-    align-items: center;
-    gap: 18px;
+  @media (prefers-color-scheme: light) {
+    :root[data-theme="system"] {
+      color-scheme: light;
+      --bg: #f3f5f8; --panel: #ffffff; --raised: #e9edf2; --border: #c6cfda;
+      --text: #1a2330; --muted: #4a5868; --accent: #0b57a4; --ok: #0d6334; --warn: #7a4d00; --bad: #a8211a;
+      --primary: #0b57a4; --on-primary: #ffffff;
+    }
   }
-  .header-logo { font-size: 18px; font-weight: bold; color: var(--cyan); letter-spacing: 2px; }
-  .header-sub  { color: var(--text-muted); font-size: 11px; }
-  .header-back {
-    margin-left: auto;
-    color: var(--cyan);
-    text-decoration: none;
-    font-size: 12px;
-    border: 1px solid var(--border);
-    padding: 5px 14px;
-    border-radius: 4px;
-  }
-  .header-back:hover { border-color: var(--cyan); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  code, pre { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 13px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  .content { max-width: 720px; margin: 0 auto; padding: 28px; }
-  .section-title { font-size: 13px; color: var(--text-muted); margin-bottom: 14px; letter-spacing: .5px; }
+  .header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 24px; background: var(--panel); border-bottom: 1px solid var(--border); }
+  .header-title { font-size: 18px; font-weight: 700; margin-right: auto; }
+  .layout { display: grid; grid-template-columns: 210px minmax(0, 920px); gap: 32px; padding: 24px; max-width: 1210px; margin: 0 auto; }
+  .nav { position: sticky; top: 24px; align-self: start; display: flex; flex-direction: column; gap: 2px; }
+  .nav a { padding: 9px 12px; border-radius: 6px; color: var(--text); text-decoration: none; }
+  .nav a:hover { background: var(--raised); }
+  .nav a[aria-current="page"] { background: var(--raised); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+  .page { scroll-margin-top: 400px; }        /* a link to a section shows it from the very top, header included */
+  .page[hidden] { display: none; }
+  h1 { font-size: 24px; line-height: 1.25; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 10px; }
+  .lead { color: var(--muted); margin: 0 0 18px; max-width: 70ch; }
 
-  .agent-card {
-    background: var(--card-bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 16px 18px;
-    margin-bottom: 14px;
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; }
+  .card > h2:first-child, .card h3 { margin: 0 0 8px; font-size: 16px; }
+  .card-hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .card-hdr h2, .card-hdr h3 { margin: 0; font-size: 16px; }
+  .hint { font-size: 13.5px; color: var(--muted); }
+  ul { margin: 4px 0 12px; padding-left: 22px; }
+  li { margin: 3px 0; }
+
+  .rows { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 14px; }
+  .rows > .row + .row { border-top: 1px solid var(--border); }
+  .row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 14px; padding: 12px 16px; }
+  .row-main { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+  .row-name { font-weight: 600; }
+  .row-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .empty { padding: 14px 16px; color: var(--muted); }
+
+  .pill { display: inline-block; font-size: 12.5px; font-weight: 600; line-height: 1.5; padding: 1px 9px; border-radius: 99px; border: 1px solid currentColor; color: var(--muted); white-space: nowrap; }
+  .pill.ok { color: var(--ok); } .pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); } .pill.info { color: var(--accent); }
+  .warn-text { color: var(--warn); }
+
+  .btn { font: inherit; font-size: 14px; padding: 6px 13px; border-radius: 6px; border: 1px solid var(--border); background: var(--raised); color: var(--text); cursor: pointer; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  .btn.danger { color: var(--bad); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+  input, select { font: inherit; font-size: 14px; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); max-width: 100%; }
+  input::placeholder { color: var(--muted); opacity: 1; }
+  input[type=number] { width: 78px; }
+  .field { display: block; margin: 0 0 12px; max-width: 560px; }
+  .field > span { display: block; font-size: 14px; margin-bottom: 4px; }
+  .field > input { width: 100%; }
+  .inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .inline > input { flex: 1 1 220px; min-width: 0; }
+
+  details > summary { cursor: pointer; }
+  details.more > summary { color: var(--accent); font-size: 13.5px; width: fit-content; }
+  details.more > div { margin: 8px 0 4px; }
+  details.group { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 14px; }
+  details.group > summary { padding: 12px 16px; font-weight: 600; }
+  details.group > summary .hint { font-weight: 400; margin-left: 6px; }
+  details.group > .row { border-top: 1px solid var(--border); }
+  details.group > .card { border: 0; margin: 0; }
+
+  .glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .glance a { display: block; padding: 14px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; }
+  .glance a:hover { border-color: var(--accent); }
+  .glance b { display: block; font-size: 19px; line-height: 1.3; }
+
+  .note { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 6px; padding: 10px 14px; margin: 10px 0; }
+  .note.warn { border-left-color: var(--warn); } .note.bad { border-left-color: var(--bad); }
+  .enrol-block { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+  .code { white-space: pre-wrap; word-break: break-all; background: var(--bg); border: 1px solid var(--border); padding: 8px 10px; border-radius: 6px; margin: 0; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border); vertical-align: top; }
+  tr:first-child > th { border-top: 0; color: var(--muted); font-weight: 600; }
+  td.auto-detail { min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
+
+  .toast { position: fixed; bottom: 24px; right: 24px; max-width: min(440px, calc(100vw - 48px)); background: var(--raised); color: var(--text); border: 1px solid var(--ok); border-left-width: 5px; padding: 12px 18px; border-radius: 6px;
+           opacity: 0; transform: translateY(10px); transition: opacity .2s, transform .2s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: none; }
+  .toast.err { border-color: var(--bad); }
+
+  @media (max-width: 820px) {
+    .glance { grid-template-columns: 1fr 1fr; }
+    .header { padding: 12px 16px; }
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; }
+    .nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+    .nav a { padding: 6px 11px; border: 1px solid var(--border); font-size: 14px; }
+    .nav a[aria-current="page"] { box-shadow: none; border-color: var(--accent); }
   }
-  .agent-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-  .agent-name { font-size: 14px; font-weight: bold; color: var(--cyan); }
-  .agent-sev { font-size: 10px; color: var(--text-muted); border: 1px solid var(--border); padding: 2px 8px; border-radius: 12px; text-transform: uppercase; }
-
-  .field-row { display: flex; gap: 10px; margin-bottom: 8px; }
-  .field-row label { width: 90px; font-size: 11px; color: var(--text-muted); align-self: center; }
-  .field-row input {
-    flex: 1;
-    background: #0a0e1a;
-    border: 1px solid var(--border);
-    color: var(--text);
-    padding: 7px 10px;
-    border-radius: 4px;
-    font-family: inherit;
-    font-size: 12px;
-  }
-  .field-row input:focus { outline: none; border-color: var(--cyan); }
-
-  .save-row { display: flex; justify-content: flex-end; margin-top: 20px; }
-  .save-btn {
-    background: #00ff8820;
-    border: 1px solid var(--green);
-    color: var(--green);
-    padding: 9px 22px;
-    border-radius: 4px;
-    font-family: inherit;
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .save-btn:hover { background: #00ff8835; }
-  .save-btn:disabled { opacity: .4; cursor: default; }
-
-  .toast {
-    position: fixed; bottom: 24px; right: 24px;
-    background: var(--card-bg); border: 1px solid var(--green); color: var(--green);
-    padding: 12px 20px; border-radius: 6px; font-size: 12px;
-    opacity: 0; transform: translateY(10px); transition: all .25s;
-    pointer-events: none;
-  }
-  .toast.show { opacity: 1; transform: translateY(0); }
-  .toast.err { border-color: var(--red); color: var(--red); }
-
-  .hint { font-size: 10px; color: var(--text-muted); margin-top: 4px; }
-  .enrol-block { border: 1px solid var(--border, #1e2d40); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
 </style>
 </head>
 <body>
 
-<div class="header">
-  <div class="header-logo">🛡 SWARMSENTINEL</div>
-  <div class="header-sub">AI Routing Settings</div>
-  <a class="header-back" href="/dashboard">← Back to Dashboard</a>
-</div>
+<header class="header">
+  <div class="header-title">SwarmSentinel settings</div>
+  <label class="hint">Theme <select id="theme" data-on-change="setTheme" data-pass="this">
+    <option value="dark">Dark</option><option value="light">Light</option><option value="system">Match this device</option></select></label>
+  <a class="btn" style="text-decoration:none" href="/dashboard">Back to dashboard</a>
+</header>
 
-<div class="content">
-  <div class="section-title">Protection level — what this machine can honestly watch, measured from its memory, disk, tools and AI models.</div>
-  <div class="agent-card" id="capability-card"><div class="hint">Measuring…</div></div>
-  <div class="hint" id="version-line" style="margin:6px 0"></div>
-  <div class="agent-card" id="update-card" style="display:none"></div>
+<div class="layout">
+<nav class="nav" id="nav" aria-label="Settings sections">
+  <a href="#overview">Overview</a>
+  <a href="#coverage">Defence coverage</a>
+  <a href="#machines">Machines</a>
+  <a href="#agents">Agents</a>
+  <a href="#models">AI models</a>
+  <a href="#automatic">Automatic response</a>
+  <a href="#connections">Connections</a>
+  <a href="#account">Account</a>
+</nav>
 
-  <div class="section-title" style="margin-top:34px">Defence coverage — which jobs are being done right now, by the five NIST functions. A job counts only while an agent doing it works, on every machine that needs it.</div>
-  <div class="agent-card" id="coverage-card"><div class="hint">Checking…</div></div>
-
-  <div class="section-title" style="margin-top:34px">Admin account — you are signed in. Change the password here; other signed-in sessions end when you do.</div>
-  <div class="agent-card">
-    <div class="agent-hdr"><div class="agent-name">Admin password</div></div>
-    <input type="password" id="pw-current" placeholder="Current password" autocomplete="current-password" style="margin-bottom:8px">
-    <input type="password" id="pw-new" placeholder="New password (at least 12 characters)" autocomplete="new-password" style="margin-bottom:8px">
-    <input type="password" id="pw-new2" placeholder="New password again" autocomplete="new-password" style="margin-bottom:10px">
-    <button class="save-btn" data-on-click="changePassword">Change password</button>
-    <button class="save-btn" data-on-click="signOut">Sign out</button>
+<main>
+<section class="page" id="overview">
+  <h1>Overview</h1>
+  <p class="lead">How this hub is doing. Pick a box to see more.</p>
+  <div class="glance">
+    <a href="#coverage"><b id="glance-coverage">…</b><span class="hint">protection jobs working</span></a>
+    <a href="#models"><b id="glance-models">…</b><span class="hint">AI models voting</span></a>
+    <a href="#machines"><b id="glance-machines">…</b><span class="hint">machines</span></a>
+    <a href="#automatic"><b id="glance-auto">…</b><span class="hint">automatic response</span></a>
   </div>
+  <div class="card" id="update-card" style="display:none"></div>
+  <h2>Protection level</h2>
+  <div class="card" id="capability-card"><div class="hint">Measuring…</div></div>
+  <p class="hint" id="version-line"></p>
+</section>
 
-  <div class="section-title" style="margin-top:34px">Machines — other computers and browser extensions reporting to this hub. Each has its own credential, which you can revoke at any time. To add one, create a single-use code: a browser extension needs only the hub address and the code; a computer runs the command shown.</div>
-  <div id="node-list"></div>
-  <div class="agent-card">
-    <div class="agent-hdr"><div class="agent-name">Add a machine or a browser extension</div></div>
-    <div class="hint" style="margin:6px 0 10px">Optional name (letters, digits, dot, dash), for example <b>browser-chrome</b>. Leave empty to let a computer use its hostname. One code per machine or browser: each code works once.</div>
-    <input type="text" id="node-name" placeholder="e.g. web-server-1" style="margin-bottom:10px">
-    <button class="save-btn" data-on-click="addMachine">Create enrollment code</button>
+<section class="page" id="coverage" hidden>
+  <h1>Defence coverage</h1>
+  <p class="lead">Which protection jobs are being done right now. A job counts as working only when every machine that needs it is covered.</p>
+  <div id="coverage-card"><div class="hint">Checking…</div></div>
+</section>
+
+<section class="page" id="machines" hidden>
+  <h1>Machines</h1>
+  <p class="lead">Computers and browser extensions that report to this hub. Each has its own credential, which you can revoke at any time.</p>
+  <div class="rows" id="node-list"><div class="empty">Loading…</div></div>
+  <div class="card">
+    <h2>Add a machine or a browser extension</h2>
+    <p class="hint">Create a code here, then use it on the other machine. Each code works once. The name is optional: letters, digits, dots and dashes.</p>
+    <div class="inline">
+      <input type="text" id="node-name" placeholder="Name, for example web-server-1" aria-label="Name of the new machine (optional)">
+      <button class="btn primary" data-on-click="addMachine">Create enrollment code</button>
+    </div>
     <div id="node-code"></div>
   </div>
+</section>
 
-  <div class="section-title" style="margin-top:34px">Agents — what runs on this node. Cheap detectors are on; optional agents (local-LLM analyzers) are off by default and can be switched on here. Changes apply within about 30 seconds, no restart.</div>
-  <div id="agent-list"></div>
+<section class="page" id="agents" hidden>
+  <h1>Agents</h1>
+  <p class="lead">The watchers that run on this hub. A change applies within about 30 seconds, without a restart.</p>
+  <div class="inline" style="margin-bottom:14px"><input type="search" id="agent-filter" placeholder="Find an agent" aria-label="Find an agent" style="max-width:320px"></div>
+  <div id="agent-list"><div class="hint">Loading…</div></div>
+</section>
 
-  <div class="section-title" style="margin-top:34px">Automatic response (optional) &mdash; a few narrow actions SwarmSentinel may take on its own, only after you switch them on. Until then, and in dry run, it only writes down what it <i>would</i> have done. Only a signed-in person can change this, undo an action or end a program.</div>
-  <style>
-    .auto-dry { border: 1px solid #b7791f; background: rgba(240,179,74,.08); border-radius: 8px; padding: 10px 12px; margin: 8px 0 12px; }
-    .auto-dry.live { border-color: #c53030; background: rgba(229,62,62,.08); }
-    .auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 0; border-top: 1px solid var(--border, #1e2d40); }
-    .auto-row .auto-name { flex: 1 1 260px; min-width: 0; }
-    .auto-row input[type=number] { width: 70px; }
-    .auto-on { color: #48bb78; font-weight: 700; } .auto-off { color: var(--text-muted, #7c8da3); font-weight: 700; }
-    #auto-log-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    #auto-log-table th, #auto-log-table td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--border, #1e2d40); vertical-align: top; }
-    #auto-log-table td.auto-detail { min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
-    .auto-log-wrap { overflow-x: auto; }
-    .auto-glass { border: 1px solid #c53030; background: rgba(229,62,62,.10); border-radius: 8px; padding: 10px 12px; margin: 8px 0 12px; }
-    .auto-glass.ready { border-color: var(--border, #1e2d40); background: transparent; }
-    .auto-risk { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
-    .auto-risk th, .auto-risk td { text-align: left; padding: 4px 8px; border-top: 1px solid var(--border, #1e2d40); vertical-align: top; }
-    .auto-warn { border: 1px solid #b7791f; background: rgba(214,158,46,.10); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 12px; }
-    .auto-alert { border-top: 1px solid var(--border, #1e2d40); padding: 6px 0; font-size: 12px; }
-  </style>
-  <div class="agent-card" id="auto-card">
-    <div class="agent-hdr"><div class="agent-name">Automatic response</div><div class="agent-sev" id="auto-state">Loading&hellip;</div></div>
-    <div id="auto-body"></div>
-    <div id="auto-preflight"></div>
-    <div id="auto-alerts"></div>
+<section class="page" id="models" hidden>
+  <h1>AI models</h1>
+  <p class="lead">The models that judge findings together. Each takes a short exam first and votes only if it passes. A model that runs out of credit or time rests, then returns by itself.</p>
+  <div class="card" id="voters-summary">Loading…</div>
+  <div id="voters-job"></div>
+  <div id="model-list"></div>
+  <div class="card">
+    <h2>Add a local model</h2>
+    <div class="inline">
+      <input type="text" id="voter-model" placeholder="A name from ollama.com/library, for example granite4.1:3b" aria-label="Name of the model to add" autocomplete="off">
+      <button class="btn primary" data-on-click="addVoter">Download and examine</button>
+    </div>
+    <div id="voters-suggest" style="margin-top:12px"></div>
   </div>
-  <div class="agent-card">
-    <div class="agent-hdr"><div class="agent-name">What it did</div>
-      <div class="agent-sev"><label>Show <select id="auto-filter" data-on-change="loadAutoLog">
+  <details class="group">
+    <summary>Local analyzer routing <span class="hint">advanced, only used while the local analyzer agents are on</span></summary>
+    <div class="card">
+      <p class="hint" style="margin-top:0">Which model handles which severity. Any Ollama-compatible address works. Saving restarts the agents.</p>
+      <div id="agent-cards"></div>
+      <button class="btn primary" id="save-btn" data-on-click="saveRouting">Save &amp; Restart Agents</button>
+    </div>
+  </details>
+</section>
+
+<section class="page" id="automatic" hidden>
+  <h1>Automatic response</h1>
+  <p class="lead">A few narrow actions SwarmSentinel may take by itself, only after you switch them on. In dry run it only writes down what it would have done.</p>
+  <div class="card" id="auto-card">
+    <div class="card-hdr"><h2>Status</h2><div id="auto-state">Loading&hellip;</div></div>
+    <div id="auto-preflight"></div>
+    <div id="auto-body"></div>
+  </div>
+  <div class="card" id="auto-alerts"></div>
+  <div class="card">
+    <div class="card-hdr"><h2>What it did</h2>
+      <label class="hint">Show <select id="auto-filter" data-on-change="loadAutoLog">
         <option value="">everything</option><option value="would-have">dry run (would have)</option><option value="done">active blocks and pauses</option>
         <option value="failed">failed</option><option value="undone">undone</option><option value="expired">ended at time limit</option>
-        <option value="terminated">programs ended</option></select></label></div></div>
-    <div class="auto-log-wrap" id="auto-log"></div>
+        <option value="terminated">programs ended</option></select></label></div>
+    <div class="table-wrap" id="auto-log"></div>
   </div>
+</section>
 
-  <div class="section-title" style="margin-top:34px">Voting models — which AI models decide about findings. A model takes a short exam of labelled findings first and votes only if it passes. Add a new one, examine it again, or remove it at any time: changes count within seconds, no restart.</div>
-  <style>
-    #voters-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    #voters-table th, #voters-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #ffffff14; vertical-align: top; overflow-wrap: anywhere; }
-    .voters-wrap { overflow-x: auto; }
-    #voters-table .save-btn { margin: 0 4px 4px 0; padding: 4px 10px; font-size: 11px; }
-  </style>
-  <div class="agent-card">
-    <div id="voters-summary" class="hint">Loading…</div>
-    <div id="voters-job"></div>
-    <div class="voters-wrap" id="voters-list"></div>
-    <div class="field-row" style="margin-top:12px"><label for="voter-model">Add a model</label>
-      <input type="text" id="voter-model" placeholder="a name from ollama.com/library, e.g. granite4.1:3b" autocomplete="off">
-      <button class="save-btn" data-on-click="addVoter">Download and examine</button></div>
-    <div id="voters-suggest" class="hint" style="margin-top:8px"></div>
+<section class="page" id="connections" hidden>
+  <h1>Connections</h1>
+  <p class="lead">Optional. SwarmSentinel works without either of these.</p>
+  <div class="card" id="ms-card">
+    <div class="card-hdr"><h2>Microsoft Copilot and Teams</h2><span class="pill" id="ms-state">Loading&hellip;</span></div>
+    <p class="hint">Lets a Copilot or Teams bot in your own Microsoft 365 tenant report status, and lets people you name approve blocks. You need an Entra app registration and an Azure Bot. Nothing is sent to Microsoft until you fill this in and start the Copilot service (see copilot/README.md).</p>
+    <label class="field"><span>Tenant ID <span class="hint">(Entra admin center, Overview)</span></span><input type="text" id="ms-tenant" placeholder="11111111-2222-3333-4444-555555555555" autocomplete="off"></label>
+    <label class="field"><span>Application (client) ID <span class="hint">of the bot's app registration</span></span><input type="text" id="ms-app" placeholder="11111111-2222-3333-4444-555555555555" autocomplete="off"></label>
+    <label class="field"><span>Client secret value</span><input type="password" id="ms-secret" placeholder="saved (paste to replace)" autocomplete="off"></label>
+    <label class="field"><span>Token audience <span class="hint">(usually the client ID, or api://...; comma separated)</span></span><input type="text" id="ms-audience" placeholder="same as the client ID" autocomplete="off"></label>
+    <label class="field"><span>People who may approve blocks <span class="hint">(Entra object IDs, comma separated)</span></span><input type="text" id="ms-approvers" placeholder="object IDs" autocomplete="off"></label>
+    <label class="field"><span>This hub's address as the bot reaches it</span><input type="text" id="ms-hub" placeholder="http://192.168.1.10:5000" autocomplete="off"></label>
+    <p class="hint">Leave a box empty to keep what is saved. Saving restarts the dashboard for a few seconds. The secret is never shown again.</p>
+    <div class="btns">
+      <button class="btn primary" data-on-click="saveMicrosoft">Save Microsoft settings</button>
+      <button class="btn danger" data-on-click="clearMicrosoft">Remove all Microsoft settings</button>
+    </div>
   </div>
-
-  <div class="section-title" style="margin-top:34px">AI models and API keys — every voice that can join the panel: switch it on or off, paste or replace its key. A model that runs out of credits or free quota rests by itself and returns when it answers again; your on/off choice is never changed for you.</div>
-  <style>
-    /* Four models per row on a wide screen so the whole list fits without scrolling; fewer as the screen narrows. */
-    #model-list, #agent-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-    #model-list .agent-card, #agent-list .agent-card { margin: 0; min-width: 0; padding: 10px 12px; }
-    #model-list .agent-hdr { flex-wrap: wrap; gap: 4px; }
-    #model-list .field-row { flex-wrap: wrap; gap: 6px; }
-    #model-list .field-row label { flex-basis: 100%; }
-    #model-list .field-row input { min-width: 0; flex: 1 1 120px; }
-    #model-list .hint, #model-list .agent-sev { overflow-wrap: anywhere; }
-    @media (max-width: 1280px) { #model-list, #agent-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-    @media (max-width: 960px) { #model-list, #agent-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 560px) { #model-list, #agent-list { grid-template-columns: 1fr; } }
-  </style>
-  <div id="model-list"></div>
-
-  <div class="section-title" style="margin-top:34px">Microsoft Copilot and Teams (optional) &mdash; connect your own Microsoft 365 tenant so a Copilot or Teams bot can report status and let named people approve blocks. You need an Entra app registration and an Azure Bot of your own; nothing is sent to Microsoft until you fill this in and start the Copilot service.</div>
-  <div class="agent-card" id="ms-card">
-    <div class="agent-hdr"><div class="agent-name">Entra ID and Azure bot</div><div class="agent-sev" id="ms-state">Loading&hellip;</div></div>
-    <div class="field-row"><label>Tenant ID (Entra admin center, Overview)</label><input type="text" id="ms-tenant" placeholder="11111111-2222-3333-4444-555555555555" autocomplete="off"></div>
-    <div class="field-row"><label>Application (client) ID of the bot's app registration</label><input type="text" id="ms-app" placeholder="11111111-2222-3333-4444-555555555555" autocomplete="off"></div>
-    <div class="field-row"><label>Client secret VALUE</label><input type="password" id="ms-secret" placeholder="saved (paste to replace)" autocomplete="off"></div>
-    <div class="field-row"><label>Token audience (usually the same client ID, or api://...; comma separated)</label><input type="text" id="ms-audience" placeholder="same as the client ID" autocomplete="off"></div>
-    <div class="field-row"><label>People who may approve blocks: Entra object IDs, comma separated</label><input type="text" id="ms-approvers" placeholder="object ids" autocomplete="off"></div>
-    <div class="field-row"><label>This hub's address as the bot reaches it</label><input type="text" id="ms-hub" placeholder="http://192.168.1.10:5000" autocomplete="off"></div>
-    <div class="hint" style="margin:8px 0">Saving restarts the dashboard for a few seconds. The client secret and the lane key are never shown again. The Copilot service is started separately (see copilot/README.md) and reads these values when it starts. Leave a box empty to keep what is saved.</div>
-    <button class="save-btn" data-on-click="saveMicrosoft">Save Microsoft settings</button>
-    <button class="save-btn" data-on-click="clearMicrosoft">Remove all Microsoft settings</button>
+  <div class="card" id="tok-card">
+    <div class="card-hdr"><h2>Updates from a private repository</h2><span class="pill" id="tok-state">Loading&hellip;</span></div>
+    <p class="hint">Only needed if the releases repository is private. On GitHub, open Settings, Developer settings, Fine-grained tokens. Choose only the SSAI-Deployment repository, with the permission Contents: Read-only. The token is kept in a file only this account can read, and is never shown again.</p>
+    <label class="field"><span>GitHub access token (read only)</span><input type="password" id="tok-value" placeholder="paste the token" autocomplete="off"></label>
+    <div class="btns">
+      <button class="btn primary" data-on-click="saveUpdateToken">Save token</button>
+      <button class="btn danger" data-on-click="clearUpdateToken">Remove token</button>
+    </div>
   </div>
+</section>
 
-  <div class="section-title" style="margin-top:34px">Updates from a private repository (optional) &mdash; only needed if the releases repository is private. Public installs need nothing here.</div>
-  <div class="agent-card" id="tok-card">
-    <div class="agent-hdr"><div class="agent-name">GitHub access token (read only)</div><div class="agent-sev" id="tok-state">Loading&hellip;</div></div>
-    <div class="field-row"><label>Token</label><input type="password" id="tok-value" placeholder="paste a fine-grained token with read-only Contents access" autocomplete="off"></div>
-    <div class="hint" style="margin:8px 0">Make it on GitHub: Settings, Developer settings, Fine-grained tokens, choose only the SSAI-Deployment repository, permission Contents: Read-only. It is kept in a file only this account can read, used only to ask GitHub for new releases, and never shown again.</div>
-    <button class="save-btn" data-on-click="saveUpdateToken">Save token</button>
-    <button class="save-btn" data-on-click="clearUpdateToken">Remove token</button>
+<section class="page" id="account" hidden>
+  <h1>Account</h1>
+  <p class="lead">Changing the password signs out every other session.</p>
+  <div class="card">
+    <h2>Change the admin password</h2>
+    <label class="field"><span>Current password</span><input type="password" id="pw-current" autocomplete="current-password"></label>
+    <label class="field"><span>New password <span class="hint">(at least 12 characters)</span></span><input type="password" id="pw-new" autocomplete="new-password"></label>
+    <label class="field"><span>New password again</span><input type="password" id="pw-new2" autocomplete="new-password"></label>
+    <div class="btns"><button class="btn primary" data-on-click="changePassword">Change password</button></div>
   </div>
-
-  <div class="section-title" style="margin-top:34px">AI routing for the local-LLM analyzer agents — only used while those agents are switched on. Which AI model handles which severity tier — edits write to the shared .env and restart the agent runner.</div>
-  <div id="agent-cards"></div>
-  <div class="save-row">
-    <button class="save-btn" id="save-btn" data-on-click="saveRouting">Save &amp; Restart Agents</button>
+  <div class="card">
+    <h2>Sign out</h2>
+    <button class="btn" data-on-click="signOut">Sign out of this browser</button>
   </div>
+</section>
+</main>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <script src="/static/ssai-actions.js"></script>
 <script nonce="{{ csp_nonce }}">
@@ -254,6 +294,46 @@ const AGENT_LABELS = {
 
 let current = {};
 
+// ── Sections: one is shown at a time, chosen by the address (#machines). A link to something inside a section opens that section. ──
+function showSection() {
+  const target = document.getElementById(location.hash.slice(1)) || document.getElementById('overview');
+  const page = target.closest('.page') || document.getElementById('overview');
+  document.querySelectorAll('.page').forEach(p => { p.hidden = p !== page; });
+  document.querySelectorAll('#nav a').forEach(a => { if (a.getAttribute('href') === '#' + page.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  document.title = page.querySelector('h1').textContent + ' - SwarmSentinel settings';
+  if (target === page) window.scrollTo(0, 0); else target.scrollIntoView();
+}
+window.addEventListener('hashchange', showSection);
+
+function setTheme(el) {
+  document.documentElement.dataset.theme = el.value;
+  try { localStorage.setItem('ssai-theme', el.value); } catch (e) { /* private window: it lasts until the page is closed */ }
+}
+document.getElementById('theme').value = document.documentElement.dataset.theme;
+
+const glance = (what, text) => { document.getElementById('glance-' + what).textContent = text; };
+const pill = (kind, text) => `<span class="pill ${kind}">${escH(text)}</span>`;
+const btn = (fn, args, text, kind) => `<button class="btn ${kind || ''}" data-on-click="${fn}" data-args="${escH(JSON.stringify(args))}">${escH(text)}</button>`;
+
+// The first sentence of a long description, with the rest one click away.
+function brief(text, key) {
+  const t = String(text || ''), m = t.match(/^.{20,}?[.;:](?=\s)/);
+  if (!m || t.length < 130) return `<div class="hint">${escH(t)}</div>`;
+  return `<div class="hint">${escH(m[0].replace(/[;:]$/, '.'))}</div><details class="more" data-keep="${escH(key)}"><summary>More</summary><div class="hint">${escH(t.slice(m[0].length).trim())}</div></details>`;
+}
+
+// Redraw a list without closing what the person opened or losing what they are typing (a key, for example).
+function redraw(id, html) {
+  const box = document.getElementById(id), opened = {}, typed = {};
+  const focus = box.contains(document.activeElement) ? document.activeElement.id : '';
+  box.querySelectorAll('details[data-keep]').forEach(d => { opened[d.dataset.keep] = d.open; });
+  box.querySelectorAll('input[id]').forEach(i => { typed[i.id] = i.value; });
+  box.innerHTML = html;
+  box.querySelectorAll('details[data-keep]').forEach(d => { if (d.dataset.keep in opened) d.open = opened[d.dataset.keep]; });
+  box.querySelectorAll('input[id]').forEach(i => { if (typed[i.id]) i.value = typed[i.id]; });
+  if (focus && document.getElementById(focus)) document.getElementById(focus).focus();
+}
+
 // Machine names and hostnames come from the machines themselves, so everything shown is escaped.
 const escH = v => String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -262,27 +342,29 @@ const escH = v => String(v === undefined || v === null ? '' : v).replace(/[&<>"'
 function versionLine(n) {
   if (n.credential === 'none') return '';
   const how = /^windows/i.test(n.platform || '') ? 're-run the Windows installer there' : 'run deploy/update.sh there';
-  if (n.version_state === 'current') return `<div class="hint" style="margin:6px 0">Version ${escH(n.version)}: up to date.</div>`;
-  if (n.version_state === 'different') return `<div class="hint" style="margin:6px 0;color:#f0b34a">Version ${escH(n.version)}, but this hub expects ${escH(n.expected_version)}. To update: ${how}.</div>`;
-  return `<div class="hint" style="margin:6px 0">${n.version ? 'Version ' + escH(n.version) : 'This machine has not reported its version yet (an older agent, or it has not checked in since the hub was updated).'}</div>`;
+  if (n.version_state === 'current') return `<div class="hint">Version ${escH(n.version)}: up to date.</div>`;
+  if (n.version_state === 'different') return `<div class="hint warn-text">Version ${escH(n.version)}, but this hub expects ${escH(n.expected_version)}. To update: ${how}.</div>`;
+  return `<div class="hint">${n.version ? 'Version ' + escH(n.version) : 'This machine has not reported its version yet (an older agent, or it has not checked in since the hub was updated).'}</div>`;
 }
 
 async function loadNodes() {
   const res = await fetch('/api/nodes');
   const nodes = await res.json();
+  glance('machines', nodes.length);
   document.getElementById('node-list').innerHTML = nodes.map(n => `
-    <div class="agent-card">
-      <div class="agent-hdr">
-        <div class="agent-name">${escH(n.node_id)}</div>
-        <div class="agent-sev">${escH(n.platform || '')} · credential: ${escH(n.credential)} · ${escH(n.agent_count)} agents · last seen ${escH(n.last_seen ? new Date(n.last_seen).toLocaleString() : 'never')}</div>
+    <div class="row">
+      <div class="row-main">
+        <div class="row-name">${escH(n.node_id)}</div>
+        <div class="hint">${n.platform ? escH(n.platform) + ' · ' : ''}${escH(n.agent_count)} ${n.agent_count === 1 ? 'agent' : 'agents'} · last seen ${escH(n.last_seen ? new Date(n.last_seen).toLocaleString() : 'never')}</div>
+        ${versionLine(n)}
+        ${n.credential === 'none' ? '<div class="hint">This is the hub itself, or an entry from an older version: it has no credential.</div>' : ''}
       </div>
-      ${versionLine(n)}
-      ${n.credential === 'none' ? '<div class="hint" style="margin:6px 0">No node credential: this is the hub itself or an entry from an older version.</div>' : ''}
-      <div style="margin-top:8px">
-        ${n.credential === 'active' ? `<button class="save-btn" data-node="${escH(n.node_id)}" data-on-click="revokeNode" data-args="${escH(JSON.stringify([n.node_id]))}">Revoke credential</button>` : ''}
-        <button class="save-btn" data-node="${escH(n.node_id)}" data-on-click="deleteNode" data-args="${escH(JSON.stringify([n.node_id]))}">Remove</button>
+      <div class="row-side">
+        ${n.credential === 'none' ? '' : pill(n.credential === 'active' ? 'ok' : 'warn', 'credential ' + n.credential)}
+        ${n.credential === 'active' ? btn('revokeNode', [n.node_id], 'Revoke credential', 'danger') : ''}
+        ${btn('deleteNode', [n.node_id], 'Remove', 'danger')}
       </div>
-    </div>`).join('') || '<div class="hint">No machines yet.</div>';
+    </div>`).join('') || '<div class="empty">No machines yet.</div>';
 }
 
 async function changePassword() {
@@ -354,8 +436,8 @@ function hubAddressWarning(hub) {
   } else {
     body = `<div class="hint">The hub found no address other machines can use. In the commands below, replace <b>HUB-ADDRESS</b> with this computer's address (on Linux: <b>hostname -I</b>).</div>`;
   }
-  return `<div class="enrol-block" style="border-left:3px solid var(--yellow,#f5c542);padding-left:10px">
-      <div class="agent-name" style="margin-bottom:6px">This page is open on the hub itself (${escH(location.host)})</div>
+  return `<div class="note warn">
+      <h3>This page is open on the hub itself (${escH(location.host)})</h3>
       <div class="hint" style="margin-bottom:6px">Other machines cannot use that address: to them, ${escH(location.hostname)} means themselves.</div>
       ${body}
     </div>`;
@@ -366,28 +448,27 @@ function renderEnrol(hub) {
   const cmd = `curl -fsSL https://github.com/gatsbysdream25-max/SSAI-Deployment/releases/latest/download/get-ssai.sh | sudo bash -s -- --role node --hub-url ${hub} --enroll-code ${d.code}`;
   const winCmd = `Invoke-WebRequest https://github.com/gatsbysdream25-max/SSAI-Deployment/releases/latest/download/install-windows-agent.ps1 -OutFile $env:TEMP\\install-agent.ps1; & $env:TEMP\\install-agent.ps1 -HubUrl ${hub} -EnrollCode ${d.code}`;
   const plain = location.protocol === 'http:';
-  const box = 'white-space:pre-wrap;word-break:break-all;background:#0000002e;padding:8px;border-radius:6px;margin:0';
-  const copyBtn = id => `<button class="save-btn" style="margin-left:8px" data-on-click="copyText" data-args="${escH(JSON.stringify([id]))}">Copy</button>`;
+  const copyBtn = id => `<button class="btn" style="margin-left:8px" data-on-click="copyText" data-args="${escH(JSON.stringify([id]))}">Copy</button>`;
   // 2026-11-18: the browser extension needs only the address and the code; people were pasting the Linux install command.
   document.getElementById('node-code').innerHTML = `
     <div class="hint" style="margin:12px 0 8px">Single use, expires in ${escH(d.ttl_minutes)} minutes${d.node_id ? `, bound to the name <b>${escH(d.node_id)}</b>` : ''}. Use it in ONE of these:</div>
     ${hubAddressWarning(hub)}
     <div class="enrol-block">
-      <div class="agent-name" style="margin-bottom:6px">Browser extension (Chrome, Brave, Edge, Firefox)</div>
+      <h3>Browser extension (Chrome, Brave, Edge, Firefox)</h3>
       <div class="hint" style="margin-bottom:6px">Click the SwarmSentinel Shield icon in the toolbar and paste these two. Do not run anything.</div>
-      <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Hub address</span><code id="enrol-hub" style="${box}">${escH(hub)}</code>${copyBtn('enrol-hub')}</div>
-      <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Enrolment code</span><code id="enrol-code" style="${box}">${escH(d.code)}</code>${copyBtn('enrol-code')}</div>
+      <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Hub address</span><code id="enrol-hub" class="code">${escH(hub)}</code>${copyBtn('enrol-hub')}</div>
+      <div style="display:flex;align-items:center;margin:4px 0"><span class="hint" style="width:120px">Enrolment code</span><code id="enrol-code" class="code">${escH(d.code)}</code>${copyBtn('enrol-code')}</div>
       ${plain ? '<div class="hint" style="margin-top:6px">This hub uses <b>http://</b>, so also tick <b>"My hub is on my own network and not using HTTPS"</b>, then Connect and Allow.</div>' : ''}
     </div>
     <div class="enrol-block">
-      <div class="agent-name" style="margin-bottom:6px">Linux computer (Ubuntu or Debian)</div>
+      <h3>Linux computer (Ubuntu or Debian)</h3>
       <div class="hint" style="margin-bottom:6px">Run this one line in a terminal on that computer:</div>
-      <pre id="enrol-linux" style="${box}">${escH(cmd)}</pre>${copyBtn('enrol-linux')}
+      <pre id="enrol-linux" class="code">${escH(cmd)}</pre>${copyBtn('enrol-linux')}
     </div>
     <div class="enrol-block">
-      <div class="agent-name" style="margin-bottom:6px">Windows PC</div>
+      <h3>Windows PC</h3>
       <div class="hint" style="margin-bottom:6px">In PowerShell opened as administrator (add <b>-AutoStart Off</b> if it should not start at every boot):</div>
-      <pre id="enrol-windows" style="${box}">${escH(winCmd)}</pre>${copyBtn('enrol-windows')}
+      <pre id="enrol-windows" class="code">${escH(winCmd)}</pre>${copyBtn('enrol-windows')}
     </div>`;
 }
 
@@ -439,16 +520,26 @@ let agents = [];
 async function loadAgents() {
   const res = await fetch('/api/settings/agents');
   agents = await res.json();
-  document.getElementById('agent-list').innerHTML = agents.map(a => `
-    <div class="agent-card">
-      <div class="agent-hdr">
-        <div class="agent-name">${escH(a.name)}</div>
-        <div class="agent-sev">${escH(a.tier)} · ${a.enabled ? (a.status === 'active' ? 'running' : escH(a.status)) : 'off'} · ${escH(a.findings_30d)} findings / 30 days</div>
-      </div>
-      <div class="hint" style="margin:6px 0 10px">${escH(a.notes)}</div>
-      <button class="save-btn" data-on-click="toggleAgent" data-args="${escH(JSON.stringify([a.name, !a.enabled]))}">${a.enabled ? 'Switch off' : 'Switch on'}</button>
-    </div>`).join('');
+  renderAgents();
 }
+
+function agentRow(a) {
+  const running = a.enabled && a.status === 'active';
+  return `<div class="row">
+      <div class="row-main"><div class="row-name">${escH(a.name)}</div>${brief(a.notes, 'agent-' + a.name)}</div>
+      <div class="row-side"><span class="hint">${escH(a.findings_30d)} ${a.findings_30d === 1 ? 'finding' : 'findings'} in 30 days</span>
+        ${pill(!a.enabled ? '' : running ? 'ok' : 'warn', !a.enabled ? 'off' : running ? 'running' : a.status)}
+        ${btn('toggleAgent', [a.name, !a.enabled], a.enabled ? 'Switch off' : 'Switch on')}</div>
+    </div>`;
+}
+
+function renderAgents() {
+  const want = document.getElementById('agent-filter').value.trim().toLowerCase();
+  const shown = agents.filter(a => (a.name + ' ' + a.notes).toLowerCase().includes(want));
+  const list = (title, some) => some.length ? `<h2>${title} (${some.length})</h2><div class="rows">${some.map(agentRow).join('')}</div>` : '';
+  redraw('agent-list', list('On', shown.filter(a => a.enabled)) + list('Off', shown.filter(a => !a.enabled)) || '<div class="hint">No agent matches.</div>');
+}
+document.getElementById('agent-filter').addEventListener('input', renderAgents);
 
 async function toggleAgent(name, enabled) {
   try {
@@ -473,24 +564,10 @@ async function loadRouting() {
 }
 
 function render() {
-  const container = document.getElementById('agent-cards');
-  container.innerHTML = Object.entries(current).map(([key, cfg]) => `
-    <div class="agent-card">
-      <div class="agent-hdr">
-        <div class="agent-name">${escH(AGENT_LABELS[key] || key)}</div>
-        <div class="agent-sev">severity: ${escH(cfg.severity)}</div>
-      </div>
-      <div class="field-row">
-        <label>Endpoint URL</label>
-        <input type="text" id="${key}-url" value="${escH(cfg.url)}" placeholder="http://localhost:11434">
-      </div>
-      <div class="field-row">
-        <label>Model</label>
-        <input type="text" id="${key}-model" value="${escH(cfg.model)}" placeholder="llama3">
-      </div>
-      <div class="hint">Any Ollama-compatible endpoint and a model name it serves (for example llama3, mistral, phi3).</div>
-    </div>
-  `).join('');
+  document.getElementById('agent-cards').innerHTML = Object.entries(current).map(([key, cfg]) => `
+    <h3>${escH(AGENT_LABELS[key] || key)}</h3>
+    <label class="field"><span>Address</span><input type="text" id="${key}-url" value="${escH(cfg.url)}" placeholder="http://localhost:11434"></label>
+    <label class="field"><span>Model</span><input type="text" id="${key}-model" value="${escH(cfg.model)}" placeholder="llama3"></label>`).join('');
 }
 
 async function saveRouting() {
@@ -541,20 +618,47 @@ function voterJobText(j) {
   return `${who}: not finished. ${escH(j.detail || '')}`;
 }
 
-function voterState(v) {
-  if (v.votes) return v.allowed ? '✅ votes (you allowed it)' : '✅ votes';
-  if (v.on && !v.set_up) return '⚪ on, but no key';
-  if (v.on && (v.state !== 'passed')) return '⛔ on, but does not vote';
-  return v.on ? '⚪ on, not available' : '⚪ off';
+
+
+// What one model is doing, in a word or two, and why when it is not voting.
+function modelStatus(m, v) {
+  if (m.resting) return ['warn', 'resting'];
+  if (!m.enabled) return ['', 'off'];
+  if (v && v.votes) return ['ok', v.allowed ? 'votes (you allowed it)' : 'votes'];
+  if (v ? !v.set_up : !m.active) return ['warn', m.env_key ? 'on, but no key' : 'on, but not installed'];
+  if (v && v.state !== 'passed') return ['bad', 'on, but does not vote'];
+  return ['warn', 'on, not available'];
 }
 
-function voterRow(v) {
-  const btn = (fn, args, text) => `<button class="save-btn" data-on-click="${fn}" data-args="${escH(JSON.stringify(args))}">${text}</button>`;
-  const exam = { passed: 'passed', failed: 'did not pass', changed: 'examine again', unexamined: 'not examined' }[v.state];
-  const marks = v.exact ? `${escH(v.exact)} exactly right, ${Number(v.missed)} attacks missed, ${Number(v.false_alarm)} false alarms, about ${escH(v.seconds)} s each (measured by ${escH(v.source)})` : '';
-  return `<tr><td>${escH(v.name)}<div class="hint">${escH(v.model)} · ${v.local ? 'local' : 'cloud'} · ${escH(v.family)}</div></td>
-    <td>${voterState(v)}</td><td>${exam}<div class="hint">${marks}${v.why.length && v.state !== 'unexamined' ? `<br>${escH(v.why.join('; '))}` : ''}</div></td>
-    <td>${btn('toggleModel', [v.id, !v.on], v.on ? 'Switch off' : 'Switch on')}${btn('examVoter', [v.id, v.local], 'Examine')}${v.state === 'failed' || v.state === 'changed' || v.allowed ? btn('allowVoter', [v.id, !v.allowed], v.allowed ? 'Stop allowing' : 'Allow anyway') : ''}${v.removable ? btn('removeVoter', [v.id], 'Remove') : ''}</td></tr>`;
+function modelRow(m) {
+  const v = voices.find(x => x.id === m.id), id = escH(m.id), [kind, word] = modelStatus(m, v);
+  const exam = v ? { passed: 'Passed the exam', failed: 'Did not pass the exam', changed: 'Changed since its exam: examine it again', unexamined: 'Not examined yet' }[v.state] : '';
+  const marks = v && v.exact ? `${escH(v.exact)} exactly right, ${Number(v.missed)} attacks missed, ${Number(v.false_alarm)} false alarms, about ${escH(v.seconds)} s each (measured by ${escH(v.source)})` : '';
+  const why = v && v.why.length && v.state !== 'unexamined' ? `<div class="hint">${escH(v.why.join('; '))}</div>` : '';
+  const local = v ? v.local : !m.env_key;
+  const rest = m.resting ? `<div class="hint warn-text">Resting since ${escH(new Date(m.resting.since).toLocaleString())}: ${escH(m.resting.kind === 'too_slow' ? 'too slow, it kept running out of time' : m.resting.kind)}. Next automatic check ${escH(new Date(m.resting.next_check).toLocaleString())}. ${btn('recheckModel', [m.id], 'Check now')}</div>` : '';
+  const link = m.signup_url ? `<a href="${escH(m.signup_url)}" target="_blank" rel="noopener">Get a key</a>` : '';
+  const key = m.env_key ? `<div class="inline" style="margin:8px 0"><input type="password" id="key-${id}" aria-label="API key for ${escH(m.name)}" placeholder="${m.active ? 'Key saved (paste to replace)' : 'Paste the API key'}" autocomplete="off">${btn('saveModelKey', [m.id], 'Save key')} ${link}</div>` : '';
+  return `<div class="row">
+    <div class="row-main"><div class="row-name">${escH(m.name)}</div>
+      <div class="hint">${escH([m.model, local ? 'runs here' : 'cloud', exam].filter(Boolean).join(' · '))}</div>${rest}
+      <details class="more" data-keep="model-${id}"><summary>Details${m.env_key ? ' and key' : ''}</summary><div>
+        ${marks ? `<div class="hint">Exam: ${marks}</div>` : ''}${why}
+        <div class="hint">${escH(m.notes || m.description || '')}</div>${key}
+        <div class="btns">${v ? btn('examVoter', [m.id, v.local], 'Examine') : ''}
+          ${v && (v.state === 'failed' || v.state === 'changed' || v.allowed) ? btn('allowVoter', [m.id, !v.allowed], v.allowed ? 'Stop allowing' : 'Allow anyway') : ''}
+          ${v && v.removable ? btn('removeVoter', [m.id], 'Remove', 'danger') : ''}</div></div></details></div>
+    <div class="row-side">${pill(kind, word)}${btn('toggleModel', [m.id, !m.enabled], m.enabled ? 'Switch off' : 'Switch on')}</div></div>`;
+}
+
+let voices = [];
+function renderModels() {
+  // A voice the provider list does not know still gets a row, so nothing that votes can be hidden.
+  const all = models.concat(voices.filter(v => !models.some(m => m.id === v.id)).map(v => ({ id: v.id, name: v.name, model: v.model, enabled: v.on, active: v.set_up })));
+  const votes = m => { const v = voices.find(x => x.id === m.id); return v && v.votes ? 1 : 0; };
+  const on = all.filter(m => m.enabled).sort((a, b) => votes(b) - votes(a)), off = all.filter(m => !m.enabled);
+  redraw('model-list', `<h2>On (${on.length})</h2><div class="rows">${on.map(modelRow).join('') || '<div class="empty">No model is switched on.</div>'}</div>
+    ${off.length ? `<details class="group" data-keep="models-off"><summary>Off (${off.length}) <span class="hint">switch one on, or add its key</span></summary>${off.map(modelRow).join('')}</details>` : ''}`);
 }
 
 async function loadVoters() {
@@ -563,13 +667,14 @@ async function loadVoters() {
   try { o = await nodeCall('GET', '/api/settings/voters'); }
   catch (e) { document.getElementById('voters-summary').textContent = 'Could not load the voting models: ' + e.message; return; }
   const enough = o.families.length >= o.needed;
-  document.getElementById('voters-summary').innerHTML = `${enough ? '✅' : '⚠️'} <b>${o.voting}</b> ${o.voting === 1 ? 'model votes' : 'models vote'}, from ${o.families.length} different famil${o.families.length === 1 ? 'y' : 'ies'}${o.families.length ? ' (' + escH(o.families.join(', ')) + ')' : ''}. A full verdict needs ${o.needed}; two sizes of one model count once.${enough ? '' : ' Until then verdicts are marked "degraded" and go to a person.'}`;
-  document.getElementById('voters-job').innerHTML = o.job ? `<div class="hint" role="status" style="margin:8px 0">${voterJobText(o.job)}</div>` : '';
-  const shown = o.voices.filter(v => v.set_up || v.on);
-  shown.sort((a, b) => b.votes - a.votes || b.on - a.on);
-  document.getElementById('voters-list').innerHTML = `<table id="voters-table"><tr><th>Model</th><th>Panel</th><th>Exam</th><th></th></tr>${shown.map(voterRow).join('')}</table>`;
-  document.getElementById('voters-suggest').innerHTML = o.suggestions.length ? 'Passed the exam and could be added: ' + o.suggestions.slice(0, 5).map(s =>
-    `<button class="save-btn" data-on-click="suggestVoter" data-args="${escH(JSON.stringify([s.model]))}">${escH(s.model)}</button> ${escH(s.size_gb)} GB, ${escH(s.exact)}`).join(' · ') : '';
+  glance('models', o.voting);
+  document.getElementById('voters-summary').innerHTML = `${enough ? pill('ok', 'full verdicts') : pill('warn', 'not enough models')} <b>${Number(o.voting)}</b> ${o.voting === 1 ? 'model votes' : 'models vote'}, from ${o.families.length} different famil${o.families.length === 1 ? 'y' : 'ies'}${o.families.length ? ' (' + escH(o.families.join(', ')) + ')' : ''}.
+    <div class="hint">A full verdict needs ${escH(o.needed)} families; two sizes of one model count once.${enough ? '' : ' Until then verdicts are marked "degraded" and go to a person.'}</div>`;
+  document.getElementById('voters-job').innerHTML = o.job ? `<div class="note" role="status">${voterJobText(o.job)}</div>` : '';
+  voices = o.voices;
+  renderModels();
+  document.getElementById('voters-suggest').innerHTML = o.suggestions.length ? '<div class="hint">These passed the exam and could be added:</div><div class="btns">' + o.suggestions.slice(0, 5).map(s =>
+    btn('suggestVoter', [s.model], `${s.model} (${s.size_gb} GB, ${s.exact})`)).join('') + '</div>' : '';
   if (o.job && ['waiting', 'downloading', 'examining'].includes(o.job.stage)) votersTimer = setTimeout(loadVoters, 3000);
 }
 
@@ -604,28 +709,12 @@ async function loadModels() {
   const res = await fetch('/api/setup/providers');
   if (!res.ok) { document.getElementById('model-list').innerHTML = '<div class="hint">Could not load the model list.</div>'; return; }
   models = await res.json();
-  document.getElementById('model-list').innerHTML = models.map(modelCard).join('');
+  renderModels();
 }
 
-function modelState(m) {
-  if (!m.enabled) return 'off';
-  if (m.resting) return 'resting';
-  return m.active ? 'on the panel' : 'on, but no key';
-}
 
-function modelCard(m) {
-  const id = escH(m.id), arg = escH(JSON.stringify([m.id]));
-  const rest = m.resting ? `<div class="hint" style="margin:6px 0;color:var(--yellow,#f5c542)">Resting since ${escH(new Date(m.resting.since).toLocaleString())}: ${escH(m.resting.kind === 'too_slow' ? 'too slow, it kept running out of time' : m.resting.kind)}. Next automatic check ${escH(new Date(m.resting.next_check).toLocaleString())}. <button class="save-btn" data-on-click="recheckModel" data-args="${arg}">Check now</button></div>` : '';
-  const keyRow = m.env_key ? `<div class="field-row"><label>API key</label><input type="password" id="key-${id}" placeholder="${m.active ? 'saved (paste to replace)' : 'paste key'}" autocomplete="off"><button class="save-btn" data-on-click="saveModelKey" data-args="${arg}">Save key</button></div>` : '';
-  const link = m.signup_url ? ` · <a href="${escH(m.signup_url)}" target="_blank" rel="noopener">get a key</a>` : '';
-  return `<div class="agent-card">
-    <div class="agent-hdr"><div class="agent-name">${escH(m.icon || '')} ${escH(m.name)}</div>
-      <div class="agent-sev">${escH(m.tier)} · ${escH(m.model || '')} · ${escH(modelState(m))}</div></div>
-    <div class="hint" style="margin:6px 0">${escH(m.notes || m.description || '')}${link}</div>
-    ${rest}${keyRow}
-    <button class="save-btn" data-on-click="toggleModel" data-args="${escH(JSON.stringify([m.id, !m.enabled]))}">${m.enabled ? 'Switch off' : 'Switch on'}</button>
-  </div>`;
-}
+
+
 
 async function toggleModel(id, enabled) {
   try {
@@ -676,10 +765,10 @@ async function loadCapability() {
     if (!res.ok) throw new Error(res.statusText);
     const c = await res.json();
     const can = c.can.map(t => `<li>${escH(t)}</li>`).join('');
-    const cannot = c.cannot.map(g => `<li><b>${escH(g.what)}</b>: ${escH(g.why)}. <span class="hint">To fix: ${escH(g.fix)}</span></li>`).join('');
-    card.innerHTML = `<div class="agent-hdr"><div class="agent-name">${escH(c.summary)}</div></div>
-      ${can ? `<div class="hint" style="margin:8px 0 4px">It can:</div><ul>${can}</ul>` : ''}
-      ${cannot ? `<div class="hint" style="margin:8px 0 4px">It cannot yet:</div><ul>${cannot}</ul>` : ''}
+    const cannot = c.cannot.map(g => `<li><b>${escH(g.what)}</b>: ${escH(g.why)}. <div class="hint">To fix: ${escH(g.fix)}</div></li>`).join('');
+    card.innerHTML = `<h3>${escH(c.summary)}</h3>
+      ${can ? `<div><b>It can</b></div><ul>${can}</ul>` : ''}
+      ${cannot ? `<div><b>It cannot yet</b></div><ul>${cannot}</ul>` : ''}
       <div class="hint" style="margin-top:8px">Local AI models this machine could run: ${escH(c.model_advice.join('; '))}</div>`;
   } catch (e) {
     card.innerHTML = '<div class="hint">Could not measure this machine: ' + escH(e.message) + '</div>';
@@ -688,17 +777,22 @@ async function loadCapability() {
 
 async function loadCoverage() {
   const card = document.getElementById('coverage-card');
-  const mark = { working: '✅', partial: '🟡', idle: '🕓', problem: '❌', off: '⚪', manual: '✋' };
+  // What needs a look comes first in every group.
+  const states = { problem: ['bad', 'cannot do its job'], partial: ['warn', 'only partly'], off: ['', 'off'], manual: ['info', 'yours to do'], idle: ['info', 'ready'], working: ['ok', 'working'] };
+  const order = Object.keys(states);
   try {
     const res = await fetch('/api/status/coverage');
     if (!res.ok) throw new Error(res.statusText);
     const c = await res.json();
-    card.innerHTML = c.functions.map(f => `<div class="hint" style="margin:8px 0 4px"><b>${escH(f.name)}</b>: ${f.working} of ${f.total} working${f.partial ? `, ${f.partial} partly` : ''}${f.idle ? `, ${f.idle} ready but not needed yet` : ''}</div>
-      <ul>${f.jobs.map(j => `<li>${mark[j.state] || ''} ${escH(j.what)}${j.why ? ` <span class="hint">${escH(j.why)}</span>` : ''}</li>`).join('')}</ul>`).join('')
-      + `<div class="hint" style="margin-top:8px">✅ working · 🟡 only partly (see why) · 🕓 ready, nothing to do yet · ❌ on, but cannot do its job · ⚪ off · ✋ yours to do</div>
-      <div class="hint" style="margin-top:8px">MITRE ATT&amp;CK techniques at least one working sensor can point to (not a promise that every use of them is caught): ${escH(c.techniques.map(t => t.id + ' ' + t.name).join(', ') || 'none')}</div>`;
+    glance('coverage', `${c.functions.reduce((n, f) => n + f.working, 0)} of ${c.functions.reduce((n, f) => n + f.total, 0)}`);
+    redraw('coverage-card', c.functions.map(f => {
+      const jobs = f.jobs.slice().sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
+      return `<details class="group" data-keep="cov-${escH(f.name)}" open><summary>${escH(f.name)} <span class="hint">${f.working} of ${f.total} working${f.partial ? `, ${f.partial} partly` : ''}${f.idle ? `, ${f.idle} ready but not needed yet` : ''}</span></summary>
+        ${jobs.map(j => { const [kind, word] = states[j.state] || ['', j.state]; return `<div class="row"><div class="row-main">${escH(j.what)}${j.why ? `<div class="hint">${escH(j.why)}</div>` : ''}</div>${pill(kind, word)}</div>`; }).join('')}</details>`;
+    }).join('') + `<details class="group" data-keep="cov-attack"><summary>MITRE ATT&amp;CK techniques <span class="hint">${c.techniques.length} that a working sensor can point to</span></summary>
+        <div class="card"><p class="hint" style="margin-top:0">Not a promise that every use of them is caught.</p><ul>${c.techniques.map(t => `<li>${escH(t.id)} ${escH(t.name)}</li>`).join('') || '<li>none</li>'}</ul></div></details>`);
   } catch (e) {
-    card.innerHTML = '<div class="hint">Could not read the coverage: ' + escH(e.message) + '</div>';
+    card.innerHTML = '<div class="card hint">Could not read the coverage: ' + escH(e.message) + '</div>';
   }
 }
 
@@ -716,8 +810,7 @@ async function loadUpdate() {
     document.getElementById('version-line').textContent = 'This hub runs SwarmSentinel ' + u.installed + state;
     if (u.managed_by !== 'package' || !u.enabled || !u.update_available) return;
     card.style.display = '';
-    card.innerHTML = `<div class="agent-hdr"><div class="agent-name">Update available: ${escH(u.latest)}</div>
-      <div class="agent-sev">you have ${escH(u.installed)}</div></div>
+    card.innerHTML = `<div class="card-hdr"><h2>Update available: ${escH(u.latest)}</h2>${pill('info', 'you have ' + u.installed)}</div>
       ${u.notes ? `<div class="hint" style="margin:6px 0;white-space:pre-wrap">${escH(u.notes)}</div>` : ''}
       <div class="hint">To install it, run on this machine: <code>deploy/update.sh</code> (it checks the download, tests it, and goes back to the current version if anything fails).</div>`;
   } catch (e) { /* no notice if GitHub cannot be reached */ }
@@ -804,50 +897,51 @@ async function loadAuto() {
 
 function renderAuto(d) {
   const p = d.policy;
-  document.getElementById('auto-state').innerHTML = !p.enabled ? '<span class="auto-off">OFF</span>'
-    : (p.dry_run ? '<span class="auto-on">ON</span> &middot; dry run' : '<span class="auto-on">ON</span> &middot; <b>acting for real</b>');
+  document.getElementById('auto-state').innerHTML = !p.enabled ? '<span class="pill">OFF</span>'
+    : (p.dry_run ? '<span class="pill ok">ON</span> &middot; dry run' : '<span class="pill ok">ON</span> &middot; <b>acting for real</b>');
   const dry = p.dry_run
-    ? `<div class="auto-dry"><b>Dry run is on.</b> Nothing is blocked or paused: each time an action would happen, a "would have" line is added to the list below so you can see what it would do on your network. Leave it like this for a while first.
-         <div style="margin-top:8px"><button class="save-btn" data-on-click="setAutoDry" data-args="[false]">Turn dry run off (act for real)</button></div></div>`
-    : `<div class="auto-dry live"><b>Dry run is off: switched-on actions really happen.</b> Each one is written to the audit log before it acts and raises an alert. A block ends after its time limit; a paused program stays paused until a person chooses Undo, End program or Keep paused below. At most ${escH(d.hourly_cap)} automatic actions an hour (now ${escH(d.actions_last_hour)}).
-         <div style="margin-top:8px"><button class="save-btn" data-on-click="setAutoDry" data-args="[true]">Back to dry run</button></div></div>`;
+    ? `<div class="note"><b>Dry run is on.</b> Nothing is blocked or paused: each time an action would happen, a "would have" line is added to the list below so you can see what it would do on your network. Leave it like this for a while first.
+         <div style="margin-top:8px"><button class="btn" data-on-click="setAutoDry" data-args="[false]">Turn dry run off (act for real)</button></div></div>`
+    : `<div class="note bad"><b>Dry run is off: switched-on actions really happen.</b> Each one is written to the audit log before it acts and raises an alert. A block ends after its time limit; a paused program stays paused until a person chooses Undo, End program or Keep paused below. At most ${escH(d.hourly_cap)} automatic actions an hour (now ${escH(d.actions_last_hour)}).
+         <div style="margin-top:8px"><button class="btn" data-on-click="setAutoDry" data-args="[true]">Back to dry run</button></div></div>`;
   const rows = Object.keys(AUTO_TEXT).map(a => {
     const c = p.actions[a] || { enabled: false, hours: 24 };
-    return `<div class="auto-row"><div class="auto-name"><b>${escH(AUTO_TEXT[a][0])}</b><div class="hint">${escH(AUTO_TEXT[a][1])}</div></div>
+    return `<div class="row" style="align-items:center;padding:12px 0;border-top:1px solid var(--border)"><div class="row-main"><b>${escH(AUTO_TEXT[a][0])}</b><div class="hint">${escH(AUTO_TEXT[a][1])}</div></div>
       <label>Time limit <input type="number" min="1" max="${escH(d.max_hours)}" value="${escH(c.hours)}" data-on-change="setAutoHours" data-pass="this" data-args="${escH(JSON.stringify([a]))}"> h</label>
-      <span class="${c.enabled ? 'auto-on' : 'auto-off'}">${c.enabled ? 'ON' : 'OFF'}</span>
-      <button class="save-btn" data-on-click="toggleAutoAction" data-args="${escH(JSON.stringify([a]))}">${c.enabled ? 'Switch off' : 'Switch on'}</button></div>`;
+      <span class="${c.enabled ? 'pill ok' : 'pill'}">${c.enabled ? 'ON' : 'OFF'}</span>
+      <button class="btn" data-on-click="toggleAutoAction" data-args="${escH(JSON.stringify([a]))}">${c.enabled ? 'Switch off' : 'Switch on'}</button></div>`;
   }).join('');
   const g = d.break_glass || { engaged: false };
   const glass = g.engaged
-    ? `<div class="auto-glass"><b>Break-glass is ON: SwarmSentinel takes no automatic actions at all</b> (automatic responses and permissions to act without asking are both stopped; monitoring and alerts carry on).
+    ? `<div class="note bad"><b>Break-glass is ON: SwarmSentinel takes no automatic actions at all</b> (automatic responses and permissions to act without asking are both stopped; monitoring and alerts carry on).
          <div class="hint">Engaged by ${escH(g.by || 'unknown')}${g.at ? ' at ' + escH(new Date(g.at).toLocaleString()) : ''}: ${escH(g.reason || '')}</div>
-         <div style="margin-top:8px"><button class="save-btn" data-on-click="releaseBreakGlass">Release (a signed-in person only)</button></div></div>`
-    : `<div class="auto-glass ready"><b>Break-glass</b> <span class="hint">One button that stops every automatic action straight away, whatever the switches below say. It also turns on by itself if the hourly cap is reached.</span>
-         <div style="margin-top:8px"><button class="save-btn" data-on-click="engageBreakGlass">Stop all automatic actions now</button></div></div>`;
-  document.getElementById('auto-body').innerHTML = `${glass}
-    <div class="auto-row"><div class="auto-name"><b>Master switch</b><div class="hint">Off means none of the actions below run, whatever their own switch says.</div></div>
-      <span class="${p.enabled ? 'auto-on' : 'auto-off'}">${p.enabled ? 'ON' : 'OFF'}</span>
-      <button class="save-btn" data-on-click="setAutoMaster" data-args="${escH(JSON.stringify([!p.enabled]))}">${p.enabled ? 'Switch everything off' : 'Switch on'}</button></div>
+         <div style="margin-top:8px"><button class="btn" data-on-click="releaseBreakGlass">Release (a signed-in person only)</button></div></div>`
+    : `<div class="note"><b>Break-glass</b> <span class="hint">One button that stops every automatic action straight away, whatever the switches below say. It also turns on by itself if the hourly cap is reached.</span>
+         <div style="margin-top:8px"><button class="btn danger" data-on-click="engageBreakGlass">Stop all automatic actions now</button></div></div>`;
+  glance('auto', !p.enabled ? 'Off' : p.dry_run ? 'Dry run' : 'On');
+  redraw('auto-body', `${glass}
+    <div class="row" style="align-items:center;padding:12px 0;border-top:1px solid var(--border)"><div class="row-main"><b>Master switch</b><div class="hint">Off means none of the actions below run, whatever their own switch says.</div></div>
+      <span class="${p.enabled ? 'pill ok' : 'pill'}">${p.enabled ? 'ON' : 'OFF'}</span>
+      <button class="btn" data-on-click="setAutoMaster" data-args="${escH(JSON.stringify([!p.enabled]))}">${p.enabled ? 'Switch everything off' : 'Switch on'}</button></div>
     ${dry}${rows}
     ${riskHtml(d)}
-    <div class="hint" style="margin-top:8px">Never: addresses inside your network, this machine, the never-block list, findings reported by other machines, programs that do not belong to a person's account, or programs on the never-pause list (${escH((d.never_pause || []).join(', '))}; add more with SSAI_NEVER_PAUSE). A direct check of the machine must confirm each finding at that moment.</div>`;
+    <div class="hint" style="margin-top:8px">Never: addresses inside your network, this machine, the never-block list, findings reported by other machines, programs that do not belong to a person's account, or programs on the never-pause list (${escH((d.never_pause || []).join(', '))}; add more with SSAI_NEVER_PAUSE). A direct check of the machine must confirm each finding at that moment.</div>`);
 }
 
 function riskHtml(d) {
   const p = d.policy, std = p.consensus || { min_families: 2, min_confidence: 90 }, fl = d.floors || { min_families: 2, min_confidence: 80 };
   const works = Object.values(d.alert_channels || {}).some(c => c.working);
   const table = (d.risk_table || []).map(r => `<tr><td><b>${escH(r.severity)}</b></td><td>${escH(r.on_arrival)}</td><td>${escH(r.after_verdict)}</td></tr>`).join('');
-  return `<div class="auto-row" style="display:block"><b>What SSAI may do by severity</b>
-      <table class="auto-risk"><tr><th>Severity</th><th>When the finding arrives</th><th>After the AI panel has voted</th></tr>${table}</table>
+  return `<details class="more" data-keep="risk" style="margin:12px 0"><summary>What SwarmSentinel may do by severity, and the agreement it needs</summary><div>
+      <table><tr><th>Severity</th><th>When the finding arrives</th><th>After the AI panel has voted</th></tr>${table}</table>
       <div class="hint">"Full consensus" means at least ${escH(std.min_families)} different model families voted malicious (models from the same family count once; unknown or switched-off models do not count) with confidence of at least ${escH(std.min_confidence)}, and nothing disputes it.</div>
       <div style="margin-top:6px">Agreement standard:
         <label>model families <input type="number" min="${escH(fl.min_families)}" max="10" value="${escH(std.min_families)}" data-on-change="setAutoStandard" data-pass="this" data-args='["min_families"]'></label>
         <label>confidence <input type="number" min="${escH(fl.min_confidence)}" max="100" value="${escH(std.min_confidence)}" data-on-change="setAutoStandard" data-pass="this" data-args='["min_confidence"]'></label>
-        <span class="hint">(cannot be set below ${escH(fl.min_families)} families or ${escH(fl.min_confidence)} confidence)</span></div></div>
-    <div class="auto-row"><div class="auto-name"><b>Consensus-gated pause (high and critical)</b><div class="hint">Pause, never kill, a high or critical miner or reverse shell without waiting, when the agreement standard is met and a direct check confirms the program is still running. It stays paused until a person decides, and an alert is raised at once. ${works ? '' : '<b>Send and acknowledge a test alert first (below).</b>'}</div></div>
-      <span class="${p.consensus_pause ? 'auto-on' : 'auto-off'}">${p.consensus_pause ? 'ON' : 'OFF'}</span>
-      <button class="save-btn" data-on-click="toggleConsensusPause" ${!p.consensus_pause && !works ? 'disabled' : ''}>${p.consensus_pause ? 'Switch off' : 'Switch on'}</button></div>`;
+        <span class="hint">(cannot be set below ${escH(fl.min_families)} families or ${escH(fl.min_confidence)} confidence)</span></div></div></details>
+    <div class="row" style="align-items:center;padding:12px 0;border-top:1px solid var(--border)"><div class="row-main"><b>Consensus-gated pause (high and critical)</b><div class="hint">Pause, never kill, a high or critical miner or reverse shell without waiting, when the agreement standard is met and a direct check confirms the program is still running. It stays paused until a person decides, and an alert is raised at once. ${works ? '' : '<b>Send and acknowledge a test alert first (below).</b>'}</div></div>
+      <span class="${p.consensus_pause ? 'pill ok' : 'pill'}">${p.consensus_pause ? 'ON' : 'OFF'}</span>
+      <button class="btn" data-on-click="toggleConsensusPause" ${!p.consensus_pause && !works ? 'disabled' : ''}>${p.consensus_pause ? 'Switch off' : 'Switch on'}</button></div>`;
 }
 function setAutoStandard(el, key) {
   const v = Math.round(Number(el.value));
@@ -867,7 +961,7 @@ async function loadPreflight() {
     const d = await res.json();
     if (!res.ok) throw new Error(d.error || res.statusText);
     const bad = ['ufw', 'pihole'].filter(k => d[k] && !d[k].ok);
-    box.innerHTML = bad.length ? `<div class="auto-warn"><b>Blocks would not be enforced:</b> ${bad.map(k => escH(d[k].detail)).join('; ')}.</div>` : '';
+    box.innerHTML = bad.length ? `<div class="note warn"><b>Blocks would not be enforced:</b> ${bad.map(k => escH(d[k].detail)).join('; ')}.</div>` : '';
   } catch (e) {
     box.innerHTML = '';
   }
@@ -881,11 +975,11 @@ async function loadAlerts() {
     if (!res.ok) throw new Error(d.error || res.statusText);
     const ch = d.channels || {};
     const chText = Object.entries(ch).map(([k, c]) => `${escH(k)}: ${c.working ? 'working (confirmed by ' + escH(c.confirmed_by || '') + ')' : 'not tested yet'}`).join('; ');
-    const rows = (d.alerts || []).slice(0, 20).map(a => `<div class="auto-alert"><b>${escH(a.title)}</b> <span class="hint">${escH(a.at ? new Date(a.at).toLocaleString() : '')}</span>
+    const rows = (d.alerts || []).slice(0, 20).map(a => `<div class="note"><b>${escH(a.title)}</b> <span class="hint">${escH(a.at ? new Date(a.at).toLocaleString() : '')}</span>
         <div class="hint">${escH(a.detail || '')}</div>
-        ${a.acknowledged_by ? `<div class="hint">acknowledged by ${escH(a.acknowledged_by)}</div>` : `<button class="save-btn" data-on-click="ackAlert" data-args="${escH(JSON.stringify([a.id]))}">Acknowledge</button>`}</div>`).join('');
-    box.innerHTML = `<div class="auto-row" style="display:block"><b>Alerts</b> <span class="hint">(${escH(d.open || 0)} open) Channels: ${chText}</span>
-        <div style="margin-top:6px"><button class="save-btn" data-on-click="sendTestAlert">Send a test alert</button>
+        ${a.acknowledged_by ? `<div class="hint">acknowledged by ${escH(a.acknowledged_by)}</div>` : `<button class="btn" data-on-click="ackAlert" data-args="${escH(JSON.stringify([a.id]))}">Acknowledge</button>`}</div>`).join('');
+    box.innerHTML = `<div><h2 style="margin-top:0">Alerts</h2> <span class="hint">(${escH(d.open || 0)} open) Channels: ${chText}</span>
+        <div style="margin-top:6px"><button class="btn" data-on-click="sendTestAlert">Send a test alert</button>
         <span class="hint">Then acknowledge it here to confirm the channel works.</span></div>${rows || '<div class="hint">No alerts yet.</div>'}</div>`;
   } catch (e) {
     box.innerHTML = '<div class="hint">Could not load alerts: ' + escH(e.message) + '</div>';
@@ -968,14 +1062,14 @@ async function loadAutoLog() {
     const rows = await res.json();
     if (!res.ok) throw new Error(rows.error || res.statusText);
     if (!rows.length) { box.innerHTML = '<div class="hint">Nothing yet.</div>'; return; }
-    box.innerHTML = `<table id="auto-log-table"><tr><th>When</th><th>Action</th><th>Target</th><th>State</th><th>Ends</th><th>Details</th><th></th></tr>${rows.map(r => `
+    box.innerHTML = `<table><tr><th>When</th><th>Action</th><th>Target</th><th>State</th><th>Ends</th><th>Details</th><th></th></tr>${rows.map(r => `
       <tr><td>${escH(r.created_at ? new Date(r.created_at).toLocaleString() : '')}</td><td>${escH((AUTO_TEXT[r.action] || [r.action])[0])}</td>
         <td>${escH(r.kind === 'process' ? 'process ' + r.target : r.target)}</td><td>${escH(r.status)}${r.dry_run ? ' (dry run)' : ''}</td>
         <td>${escH(r.status === 'done' && r.expires_at ? new Date(r.expires_at).toLocaleString() : (r.status === 'done' && r.kind === 'process' ? 'when a person decides' : (r.ended_by ? 'ended by ' + r.ended_by : '')))}</td>
         <td class="auto-detail">${escH(r.detail || '')}</td>
-        <td>${r.status === 'done' ? `<button class="save-btn" data-on-click="autoUndo" data-args="${escH(JSON.stringify([r.id]))}">Undo</button>` : ''}
-            ${r.status === 'done' && r.kind === 'process' ? `<button class="save-btn" data-on-click="autoTerminate" data-args="${escH(JSON.stringify([r.id]))}">End program</button>
-              <button class="save-btn" data-on-click="autoKeep" data-args="${escH(JSON.stringify([r.id]))}">Keep paused</button>` : ''}</td></tr>`).join('')}</table>`;
+        <td>${r.status === 'done' ? `<button class="btn" data-on-click="autoUndo" data-args="${escH(JSON.stringify([r.id]))}">Undo</button>` : ''}
+            ${r.status === 'done' && r.kind === 'process' ? `<button class="btn danger" data-on-click="autoTerminate" data-args="${escH(JSON.stringify([r.id]))}">End program</button>
+              <button class="btn" data-on-click="autoKeep" data-args="${escH(JSON.stringify([r.id]))}">Keep paused</button>` : ''}</td></tr>`).join('')}</table>`;
   } catch (e) {
     box.innerHTML = '<div class="hint">Could not load the list: ' + escH(e.message) + '</div>';
   }
@@ -998,6 +1092,7 @@ function autoUndo(id) { autoEnd(id, 'undo', 'Undo this automatic action now (unb
 function autoTerminate(id) { autoEnd(id, 'terminate', 'End this paused program for good? It is checked to be the same program first.'); }
 function autoKeep(id) { autoEnd(id, 'keep', 'Leave this program paused? Your decision is recorded; it stays paused until someone chooses otherwise.'); }
 
+showSection();
 loadCapability();
 loadCoverage();
 loadUpdate();
@@ -1011,7 +1106,7 @@ loadAutoLog();
 loadPreflight();
 loadAlerts();
 SSAI.register({ ackAlert, addMachine, pickHubAddress, copyText, autoKeep, autoTerminate, autoUndo, changePassword, clearMicrosoft, clearUpdateToken, deleteNode, engageBreakGlass,
-                loadAutoLog, recheckModel, releaseBreakGlass,
+                loadAutoLog, recheckModel, setTheme, releaseBreakGlass,
                 addVoter, allowVoter, examVoter, removeVoter, suggestVoter, revokeNode, saveMicrosoft, saveModelKey, saveRouting, saveUpdateToken, sendTestAlert, setAutoDry, setAutoHours,
                 setAutoMaster, setAutoStandard, signOut, toggleAgent, toggleAutoAction, toggleConsensusPause, toggleModel });
 loadNodes();

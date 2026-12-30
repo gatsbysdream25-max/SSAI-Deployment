@@ -41,7 +41,7 @@ A signed-in person can grant SSAI one narrow permission, for example *block a kn
 
 ## Voting models: adding, checking and removing them
 
-**Settings, Voting models** shows who votes and why. The same from a terminal, as the account SwarmSentinel runs as:
+**Settings, AI models** shows who votes and why. The same from a terminal, as the account SwarmSentinel runs as:
 
 ```bash
 backend/tools/ai_voters.py list

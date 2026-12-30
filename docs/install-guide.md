@@ -1,6 +1,6 @@
 # Installing SwarmSentinel: which way, and what you get
 
-SwarmSentinel runs on almost any machine. **How much it can protect depends on the machine**, and it tells you plainly (Settings, "Protection level", or `python3 backend/agents/capability.py`). This page helps you pick the install route first, then explains the four levels.
+SwarmSentinel runs on almost any machine. **How much it can protect depends on the machine**, and it tells you plainly (Settings, Overview, or `python3 backend/agents/capability.py`). This page helps you pick the install route first, then explains the four levels.
 
 ## The fastest way: one line
 
@@ -63,14 +63,14 @@ Levels 1 to 3 add protection. Level 4 adds independence from the internet, not m
 
 Three models from three makers reach a full verdict with no cloud key. All of them passed the voter exam
 ([how voting works](consensus-operating-guide.md)). `deploy/get-models.sh` picks these by itself, and a Linux hub install runs it unless
-you add `--no-models`. Other models can be added at any time in Settings, Voting models. On a slow processor, examine each voter once
+you add `--no-models`. Other models can be added at any time in Settings, AI models. On a slow processor, examine each voter once
 there: if one is too slow for the panel, the exam says so.
 
 ## 3. After installing
 
 1. Copy the one-time admin password the installer prints, then sign in.
 2. Open **Settings**. The top card says what level you reached and what would raise it.
-3. Add AI keys in **Settings, AI models and API keys** (free tiers are fine), or install local models with `sudo deploy/get-models.sh`. It picks models by this machine's memory, installs Ollama if needed, downloads them and puts them on the panel. (Offline machine: `deploy/local-ai.sh` copies them from a USB kit instead.)
+3. Add AI keys in **Settings, AI models** (free tiers are fine), or install local models with `sudo deploy/get-models.sh`. It picks models by this machine's memory, installs Ollama if needed, downloads them and puts them on the panel. (Offline machine: `deploy/local-ai.sh` copies them from a USB kit instead.)
 4. If the machine has a firewall (`ufw`), allow your network to reach the dashboard port.
 5. To add another machine, use Settings, "Machines", or `deploy/new-node.sh`.
 

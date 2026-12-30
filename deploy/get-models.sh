@@ -48,7 +48,7 @@ if [ -z "$MODELS" ]; then
   if   [ "$RAM" -ge 15 ] && [ "$GPU_GB" -ge 8 ]; then MODELS="gemma4:12b olmo-3:7b-instruct qwen3.5:4b"   # 15 GB of disk
   elif [ "$RAM" -ge 7 ];  then MODELS="gemma4:e2b granite4.1:3b qwen3.5:4b"                               # 10 GB
   elif [ "$RAM" -ge 4 ];  then MODELS="granite4.1:3b"                                                   # 2 GB; add free cloud keys
-  else die "only $RAM GB of memory: too little for a useful local model. Use free cloud keys instead (Settings, AI models and API keys)"
+  else die "only $RAM GB of memory: too little for a useful local model. Use free cloud keys instead (Settings, AI models)"
   fi
 fi
 NEED_GB=$(( $(echo "$MODELS" | wc -w) * 5 + 4 ))
@@ -101,4 +101,4 @@ for m in $MODELS; do              # a model the project has not examined takes t
   fi
 done
 if systemctl is-active --quiet ssai-agents 2>/dev/null; then systemctl restart ssai-agents; fi
-say "done. Settings, then the Protection level card, shows the level this machine reached."
+say "done. Settings, Overview shows the level this machine reached."

@@ -745,7 +745,7 @@ def panel_allowed(provider, overrides: Optional[Dict[str, bool]] = None, weights
             _approval_warned.add(("exam", provider.name))
             why = voters.standing(provider.name, getattr(provider, "model", ""), getattr(provider, "digest", None))["why"]
             log.warning(f"AI panel: {provider.name} is switched on but does not vote: {'; '.join(why)} "
-                        f"(Settings, Voting models; or backend/tools/ai_voters.py list)")
+                        f"(Settings, AI models; or backend/tools/ai_voters.py list)")
         return False
     _approval_warned.discard(("exam", provider.name))
     if provider_rest.is_resting(provider.name):          # out of credits or quota: not asked until it answers again
