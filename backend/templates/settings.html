@@ -688,14 +688,14 @@ async function loadCapability() {
 
 async function loadCoverage() {
   const card = document.getElementById('coverage-card');
-  const mark = { working: '✅', partial: '🟡', problem: '❌', off: '⚪', manual: '✋' };
+  const mark = { working: '✅', partial: '🟡', idle: '🕓', problem: '❌', off: '⚪', manual: '✋' };
   try {
     const res = await fetch('/api/status/coverage');
     if (!res.ok) throw new Error(res.statusText);
     const c = await res.json();
-    card.innerHTML = c.functions.map(f => `<div class="hint" style="margin:8px 0 4px"><b>${escH(f.name)}</b>: ${f.working} of ${f.total} working${f.partial ? `, ${f.partial} partly` : ''}</div>
+    card.innerHTML = c.functions.map(f => `<div class="hint" style="margin:8px 0 4px"><b>${escH(f.name)}</b>: ${f.working} of ${f.total} working${f.partial ? `, ${f.partial} partly` : ''}${f.idle ? `, ${f.idle} ready but not needed yet` : ''}</div>
       <ul>${f.jobs.map(j => `<li>${mark[j.state] || ''} ${escH(j.what)}${j.why ? ` <span class="hint">${escH(j.why)}</span>` : ''}</li>`).join('')}</ul>`).join('')
-      + `<div class="hint" style="margin-top:8px">✅ working · 🟡 only partly (see why) · ❌ on, but cannot do its job · ⚪ off · ✋ yours to do</div>
+      + `<div class="hint" style="margin-top:8px">✅ working · 🟡 only partly (see why) · 🕓 ready, nothing to do yet · ❌ on, but cannot do its job · ⚪ off · ✋ yours to do</div>
       <div class="hint" style="margin-top:8px">MITRE ATT&amp;CK techniques at least one working sensor can point to (not a promise that every use of them is caught): ${escH(c.techniques.map(t => t.id + ' ' + t.name).join(', ') || 'none')}</div>`;
   } catch (e) {
     card.innerHTML = '<div class="hint">Could not read the coverage: ' + escH(e.message) + '</div>';

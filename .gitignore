@@ -24,6 +24,7 @@ security/scans/
 !deploy/kit/*.sh
 deploy/rendered/
 .update.lock
+RELEASE-SHA256
 network_scanner_output*
 nmap_*
 *.scan

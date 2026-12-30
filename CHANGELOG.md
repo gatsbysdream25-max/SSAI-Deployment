@@ -19,6 +19,9 @@
   least three answered and the evidence holds no text aimed at the AI. Unless the independent check agrees, the finding stays in view.
 - **A model that keeps running out of time rests for two hours** after three timeouts in a row, then gets another chance. Every verdict
   used to wait the full time limit for it and was then marked degraded.
+- **An update no longer raises a medium alert about SwarmSentinel's own `app.py`.** When the version changed and the file is exactly the one that
+  release ships, it is recorded as low. Any other change to it still alerts.
+- The coverage card no longer calls the AI panel or its checker "working" when they had nothing to do yet: it says "ready".
 - The independent check no longer goes first to a model that just failed to answer the same finding.
 
 ## 2026-12-28 (v0.1.18): weak verdicts are not reused, and raised findings get a second look

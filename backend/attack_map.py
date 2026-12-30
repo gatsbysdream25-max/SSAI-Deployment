@@ -137,13 +137,13 @@ def _state(names, scope, by_name, machines):
 
 def _panel_state(names, state, why, record):
     """The panel's and the verifier's jobs go by what they did, not by whether the agent runs: a panel that keeps answering with too
-    few models is running, but it is not a consensus."""
+    few models is running, but it is not a consensus, and one with nothing to do yet ('idle') has not shown that it works."""
     if state != 'working' or not record:
         return state, why
     if 'SwarmConsensusAgent' in names:
         due = record['total'] - record['waiting']
         if not due:
-            return state, f"no finding needed a verdict in the last {record['days']} days"
+            return 'idle', f"ready; no finding needed a verdict in the last {record['days']} days"
         parts = [f"{record[k]} {text}" for k, text in (('degraded', 'degraded (not enough models behind them)'), ('gave_up', 'no answer'),
                                                        ('not_judged', 'not judged')) if record[k]]
         why = f"last {record['days']} days: {record['full']} of {due} got a full verdict" + (f"; {', '.join(parts)}" if parts else '')
@@ -151,7 +151,7 @@ def _panel_state(names, state, why, record):
     if 'ConsensusVerifierAgent' in names:
         judged = record['full'] + record['degraded']
         if not judged:
-            return state, f"no verdict to check in the last {record['days']} days"
+            return 'idle', f"ready; no verdict to check in the last {record['days']} days"
         why = f"last {record['days']} days: {record['checked']} of {judged} verdicts were checked"
         return ('working' if record['checked'] >= ENOUGH * judged else 'partial'), why
     return state, why
@@ -167,7 +167,7 @@ def coverage(agents, record=None):
     for a in agents:
         by_name.setdefault(str(a.get('name') or '').split('@')[0], []).append(a)
     machines = {_machine(a) for a in agents}
-    functions = {f: {'name': f, 'working': 0, 'partial': 0, 'total': 0, 'jobs': []} for f in FUNCTIONS}
+    functions = {f: {'name': f, 'working': 0, 'partial': 0, 'idle': 0, 'total': 0, 'jobs': []} for f in FUNCTIONS}
     seen = set()
     for function, what, names, kinds, scope in COVERAGE:
         state, why, on, absent = _state(names, scope, by_name, machines)
@@ -181,5 +181,6 @@ def coverage(agents, record=None):
         f['total'] = len(f['jobs'])
         f['working'] = sum(j['state'] == 'working' for j in f['jobs'])
         f['partial'] = sum(j['state'] == 'partial' for j in f['jobs'])
+        f['idle'] = sum(j['state'] == 'idle' for j in f['jobs'])
     return {'functions': [functions[f] for f in FUNCTIONS], 'panel': record,
             'techniques': [{'id': i, 'name': TECHNIQUES[i]} for i in sorted(seen)]}

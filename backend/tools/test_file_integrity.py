@@ -148,5 +148,75 @@ class AccountFiles(Base):
         self.assertEqual(a.sent[0]['severity'], 'high')
 
 
+class OwnUpdate(Base):
+    """An update replaces app.py. It is recorded as low only when the version changed and the file is the one the release ships."""
+    def setUp(self):
+        super().setUp()
+        self.app = os.path.join(self.dir, 'backend', 'app.py')
+        os.makedirs(os.path.dirname(self.app))
+        self.release('v1', 'old code')
+        p = mock.patch.object(R.HostHealthAgent, 'OWN_CODE', self.app, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch('lineage.code_version', lambda: open(os.path.join(self.dir, 'VERSION')).read())
+        p.start()
+        self.addCleanup(p.stop)
+
+    def release(self, version, code, shipped=None):
+        import hashlib
+        for name, text in (('VERSION', version), ('backend/app.py', code),
+                           ('RELEASE-SHA256', hashlib.sha256((shipped or code).encode()).hexdigest() + '\n')):
+            with open(os.path.join(self.dir, name), 'w') as fh:
+                fh.write(text)
+
+    def after(self, *release, restart=True, **kw):
+        a = self.agent([self.app])
+        a._check_files()
+        self.release(*release, **kw)
+        if restart:
+            a = self.agent([self.app])
+        a._check_files()
+        return a
+
+    def test_an_update_is_recorded_as_low_and_says_which(self):
+        for restart in (True, False):
+            self.release('v1', 'old code')
+            if os.path.exists(self.baseline):
+                os.remove(self.baseline)
+            sent = self.after('v2', 'new code, longer', restart=restart).sent
+            self.assertEqual([x['severity'] for x in sent], ['low'])
+            self.assertIn('v1 to v2', sent[0]['description'])
+
+    def test_an_edit_without_an_update_still_alerts(self):
+        self.assertEqual([x['severity'] for x in self.after('v1', 'evil code, longer').sent], ['medium'])
+
+    def test_a_file_that_is_not_the_released_one_still_alerts(self):
+        self.assertEqual([x['severity'] for x in self.after('v2', 'evil code, longer', shipped='new code').sent], ['medium'])
+
+    def test_one_update_explains_one_change(self):
+        a = self.after('v2', 'new code, longer')
+        self.release('v2', 'edited afterwards, longer still')          # even with a forged fingerprint: the version did not change
+        a._check_files()
+        self.assertEqual([x['severity'] for x in a.sent], ['low', 'medium'])
+
+    def test_the_first_update_from_a_version_that_kept_no_release_name(self):
+        self.agent([self.app])._check_files()
+        doc = json.load(open(self.baseline))
+        doc.pop('release', None)
+        json.dump(doc, open(self.baseline, 'w'))
+        self.release('v2', 'new code, longer')
+        a = self.agent([self.app])
+        a._check_files()
+        self.assertEqual([x['severity'] for x in a.sent], ['low'])
+
+    def test_no_fingerprint_means_the_old_alert(self):
+        a = self.agent([self.app])
+        a._check_files()
+        self.release('v2', 'new code, longer')
+        os.remove(os.path.join(self.dir, 'RELEASE-SHA256'))
+        a._check_files()
+        self.assertEqual([x['severity'] for x in a.sent], ['medium'])
+
+
 if __name__ == '__main__':
     unittest.main()

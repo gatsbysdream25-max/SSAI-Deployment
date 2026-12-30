@@ -35,8 +35,9 @@ PKG="$OUT/swarmsentinel-$VERSION.tar.gz"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' "$VERSION ($SHA)" > "$tmp/VERSION"          # read by lineage.code_version() when there is no .git
+git show "$REF:backend/app.py" | sha256sum | cut -d" " -f1 > "$tmp/RELEASE-SHA256"    # lets the file watcher tell an update from tampering
 git -c core.autocrlf=false -c core.eol=lf archive --format=tar --prefix=SwarmSentinel/ "$REF" > "$tmp/pkg.tar"
-tar --transform 's,^,SwarmSentinel/,' -C "$tmp" -rf "$tmp/pkg.tar" VERSION
+tar --transform 's,^,SwarmSentinel/,' -C "$tmp" -rf "$tmp/pkg.tar" VERSION RELEASE-SHA256
 gzip -9n < "$tmp/pkg.tar" > "$PKG"
 
 # Never ship a secret or the lab's own data by accident: refuse if the package carries any of these.

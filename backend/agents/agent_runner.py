@@ -2633,9 +2633,9 @@ class HostHealthAgent(BaseAgent):
 
     WATCHED = WATCHED_SERVICES
 
-    WATCH_PATHS = ['/etc/passwd', '/etc/group', '/etc/shadow', '/etc/sudoers', '/etc/ssh/sshd_config',
-                   # the code's own folder: with DATA_DIR set (Docker), ssai_config.BACKEND_DIR is the data folder, with no app.py
-                   os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app.py')]
+    # the code's own folder: with DATA_DIR set (Docker), ssai_config.BACKEND_DIR is the data folder, with no app.py
+    OWN_CODE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app.py')
+    WATCH_PATHS = ['/etc/passwd', '/etc/group', '/etc/shadow', '/etc/sudoers', '/etc/ssh/sshd_config', OWN_CODE]
     HASH_MAX_BYTES = 32 * 1024 * 1024
     # Logs that can explain an account-file change (change_evidence.py); only their last LOG_TAIL_BYTES are read.
     # 'auth' is the login log, wherever this machine keeps it (system_logs.py).
@@ -2678,6 +2678,7 @@ class HostHealthAgent(BaseAgent):
             # first check then falls back to comparing size, time, owner and mode, exactly as before.
             self._hashes = {p: h for p, h in (raw.get('hashes') or {}).items() if isinstance(h, str)}
             self._snaps = {p: s for p, s in (raw.get('snaps') or {}).items() if isinstance(s, dict)}
+            self._release = raw.get('release') if isinstance(raw.get('release'), str) else None
             persist = raw.get('persist') or {}
             self._p_state = {p: (tuple(v[0]), v[1]) for p, v in (persist.get('files') or {}).items()
                              if isinstance(v, list) and len(v) == 2 and isinstance(v[0], list) and len(v[0]) == 6}
@@ -2698,6 +2699,7 @@ class HostHealthAgent(BaseAgent):
                      'gone': sorted(self._gone),
                      'hashes': {p: h for p, h in self._hashes.items() if h},
                      'snaps': self._snaps,
+                     'release': self._release,
                      'persist': {'files': {p: [list(sig), h] for p, (sig, h) in self._p_state.items()},
                                  'locations': sorted(self._p_locs)}}
             atomic_file.write_json(self.BASELINE_PATH, state, mode=0o600)
@@ -2721,6 +2723,7 @@ class HostHealthAgent(BaseAgent):
         self._told_no_systemd = False
         self._slow_due = 0.0
         self._hashes, self._snaps = {}, {}
+        self._release = None
         self._p_state, self._p_locs = {}, set()
         saved_sigs, saved_gone = self._load_baseline()
         self._sigs = {}
@@ -2789,6 +2792,28 @@ class HostHealthAgent(BaseAgent):
                 continue
         return lines
 
+    @staticmethod
+    def _installed_release(p):
+        """(version, SHA-256 the release says its app.py has or None) of the SwarmSentinel install that `p` belongs to."""
+        import lineage
+        try:
+            with open(os.path.join(os.path.dirname(os.path.dirname(p)), 'RELEASE-SHA256'), encoding='ascii') as f:
+                digest = f.read(200).split()[0].lower()
+        except (OSError, ValueError, IndexError):
+            digest = None
+        return lineage.code_version(), digest
+
+    def _from_update(self, p, digest):
+        """Text saying which update replaced SwarmSentinel's own app.py, or None. Both must hold: the installed version changed since
+        the last check, and the file is exactly the one that release ships. Someone who can write here could fake both, so this
+        only lowers the severity; the change is always recorded (2026-12-30: every update raised a medium alert)."""
+        if p != self.OWN_CODE or not digest:
+            return None
+        version, shipped = self._installed_release(p)
+        if version in ('unknown', self._release) or digest != shipped:
+            return None
+        return f'{p} was replaced by a SwarmSentinel update ({self._release or "an earlier version"} to {version}); it matches that release'
+
     def _content_change(self, p, st, old, sig, digest):
         """A watched file's contents changed. Returns (severity, description) to report, or None when change_evidence proves
         the change harmless (a package install adding a system account, for example)."""
@@ -2806,6 +2831,9 @@ class HostHealthAgent(BaseAgent):
                 return None
             detail = f'{verdict["reason"]}' + (f'; changes: {", ".join(verdict["changes"][:6])}' if verdict['changes'] else '')
             return 'medium', f'Contents of {p} changed: {detail}'
+        update = self._from_update(p, digest)
+        if update:
+            return 'low', update
         return 'medium', f'Contents of {p} changed'
 
     def scan(self):
@@ -2865,6 +2893,10 @@ class HostHealthAgent(BaseAgent):
                     detected_by=self.name_id,
                 )
             self._remember_content(p)
+        if self.OWN_CODE in self.WATCH_PATHS:
+            version = self._installed_release(self.OWN_CODE)[0]
+            if version != self._release:            # after the comparison, so one update explains one change
+                self._release, dirty = version, True
         if dirty:
             self._save_baseline()
 

@@ -131,7 +131,7 @@ class Coverage(unittest.TestCase):
         self.assertEqual(j['state'], 'partial')
         self.assertIn('1 of 11 got a full verdict; 10 degraded', j['why'])
         self.assertEqual(job('SwarmConsensusAgent', *rows, record=record(total=61, full=56, degraded=4, waiting=1))['state'], 'working')
-        self.assertEqual(job('SwarmConsensusAgent', *rows, record=record())['state'], 'working')
+        self.assertEqual(job('SwarmConsensusAgent', *rows, record=record())['state'], 'idle')
         self.assertEqual(job('ConsensusVerifierAgent', *rows, record=record(total=60, full=56, degraded=4, checked=25))['state'], 'partial')
         off = agent('SwarmConsensusAgent', status='offline')
         self.assertEqual(job('SwarmConsensusAgent', off, record=record(total=5, full=5))['state'], 'problem')
@@ -183,6 +183,21 @@ class Hub(unittest.TestCase):
         body = self.c.get('/api/status/coverage', headers=self.H).get_json()
         self.assertGreaterEqual(body['panel']['full'], 1)
         self.assertNotIn('gone-machine', json.dumps(body))                    # a machine removed from the hub is not a gap
+
+
+class NothingToDoYet(unittest.TestCase):
+    def test_a_panel_or_checker_that_had_no_work_is_ready_not_working(self):
+        import attack_map
+        rec = {'days': 30, 'total': 0, 'full': 0, 'degraded': 0, 'gave_up': 0, 'not_judged': 0, 'waiting': 0, 'checked': 0}
+        rows = [{'name': n, 'status': 'active', 'last_error': None} for n in ('SwarmConsensusAgent', 'ConsensusVerifierAgent')]
+        def states(record):
+            out = attack_map.coverage(rows, record)
+            f = next(x for x in out['functions'] if x['name'] == 'Respond')
+            return f, [j['state'] for j in f['jobs'] if set(j['agents']) & {'SwarmConsensusAgent', 'ConsensusVerifierAgent'}]
+        f, s = states(rec)
+        self.assertEqual((s, f['idle']), (['idle', 'idle'], 2))
+        self.assertEqual(states(dict(rec, total=2, full=2, checked=2))[1], ['working', 'working'])
+        self.assertEqual(states(dict(rec, total=2, not_judged=2))[1], ['partial', 'idle'])
 
 
 if __name__ == '__main__':

@@ -90,6 +90,7 @@ if [ "$TESTS" = 1 ] && ls backend/tools/test_*.py >/dev/null 2>&1; then
   log "tests passed"
 fi
 
+git show HEAD:backend/app.py | sha256sum | cut -d" " -f1 > RELEASE-SHA256 || true      # lets the file watcher tell an update from tampering
 if [ "$RESTART" = 1 ]; then
   log "restarting services"
   restart_all || { rollback; restart_all || true; die "restart failed; rolled back"; }
