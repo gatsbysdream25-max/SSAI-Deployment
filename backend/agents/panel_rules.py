@@ -39,13 +39,21 @@ def _quorum(verdict: str, mal: int, sus: int, ben: int, answered: int, confidenc
         level = "Low"
     elif answered == 2 and level == "High":
         level = "Medium"
-    label = f"{level} confidence, {agreed} of {answered} agreed"
+    label = f"{level} confidence, {agreed} of {answered} agreed" + agreed_on(verdict, mal)
     if dropped:
         label += f" ({answered} of {len(asked)} models answered; no answer from {', '.join(str(d) for d in dropped)})"
     elif answered < 3:
         label += f" (only {answered} model{'s' if answered != 1 else ''} in the panel)"
     return {"agreed": agreed, "answered": answered, "panel": len(asked), "dropped": dropped,
             "level": level, "complete": not dropped, "label": label}
+
+
+def agreed_on(verdict: str, malicious) -> str:
+    """What the agreeing models agreed on, when that is less than the same answer. A "suspicious" verdict counts the models that said
+    malicious too, so "4 of 4 agreed" alone would hide that two of them went further. "" when they all gave the same answer."""
+    if verdict != "suspicious" or not isinstance(malicious, int) or malicious <= 0:
+        return ""
+    return f" it is at least suspicious ({malicious} said malicious)"
 
 
 _CHALLENGE_PROMPT = """\
@@ -228,15 +236,44 @@ def decide_verdict(verdicts: List[str], pairs: List[tuple]):
 
 
 def choose_severity(group: List[tuple], verdict: str) -> str:
-    """The severity most of the agreeing weight names (benign is always LOW; ties go to the higher level)."""
+    """The highest severity that at least half of the agreeing weight stands behind (rated it that serious, or more). Benign is always
+    LOW; an even split goes to the higher level. Before 2026-12-30 the most common answer won and a tie went up, so three models
+    saying CRITICAL, HIGH and MEDIUM made CRITICAL although two of the three disagreed."""
     if verdict == "benign":
         return "LOW"
-    tally = {s_: 0.0 for s_ in SEVERITY_RANK}
-    for r, w in group:
-        s_ = str(r.get("severity", "MEDIUM")).strip().upper()
-        tally[s_ if s_ in tally else "MEDIUM"] += w
-    top = max(tally.values())
-    return next(s_ for s_ in SEVERITY_RANK if tally[s_] == top)
+    total, behind = sum(w for _, w in group), 0.0
+    for level in SEVERITY_RANK:
+        behind += sum(w for r, w in group if severity_of(r) == level)
+        if behind > 0 and behind >= total / 2 - 1e-9:
+            return level
+    return "MEDIUM"                                      # only an empty group gets here
+
+
+def severity_of(answer: dict) -> str:
+    """One model's severity rating; a missing or odd value counts as MEDIUM."""
+    s_ = str(answer.get("severity", "MEDIUM")).strip().upper()
+    return s_ if s_ in SEVERITY_RANK else "MEDIUM"
+
+
+def highest_severity(group: List[tuple], verdict: str) -> str:
+    """The most serious rating any agreeing model gave. Automatic actions go by this one, so a majority that rates a finding lower
+    never makes SwarmSentinel more willing to act alone."""
+    return "LOW" if verdict == "benign" else min((severity_of(r) for r, _ in group), key=SEVERITY_RANK.index, default="MEDIUM")
+
+
+def severity_support(results: List[dict], severity: str) -> int:
+    """How many of ALL the models that answered rated it `severity` or worse (a model that said benign rated it lower)."""
+    return sum(verdict_of(r) != "benign" and SEVERITY_RANK.index(severity_of(r)) <= SEVERITY_RANK.index(severity) for r in results)
+
+
+def technique_votes(group: List[tuple]) -> dict:
+    """{MITRE technique: how many agreeing models named it}. The list itself keeps every technique any of them named."""
+    votes: dict = {}
+    for r, _ in group:
+        listed = r.get("mitre_ttps")
+        for t in {t for t in listed if isinstance(t, str)} if isinstance(listed, list) else ():
+            votes[t] = votes.get(t, 0) + 1
+    return dict(sorted(votes.items()))
 
 
 def ttps_and_action(group: List[tuple]):

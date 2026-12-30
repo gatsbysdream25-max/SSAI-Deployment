@@ -225,6 +225,7 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=12 * 3600,
 )
 
+import panel_record
 from models import db, Node, Agent, Threat
 db.init_app(app)
 
@@ -446,6 +447,7 @@ def get_summary():
             'INFO':     sev_counts.get('info', 0),
         },
         'ai_analyzed':  ai_done,
+        'panel_judged': panel_record.judged_total(),
         'swarm': {'instance_count': nodes, 'swarm_total': Agent.query.filter(Agent.status != 'disabled').count()},
         'ai_swarm': {'active_count': total_ai},
     })
@@ -870,6 +872,7 @@ def _snapshot_counts():
         'sev_counts': sev_counts,
         'total_threats': sum(sev_counts.values()),
         'ai_analyzed': Threat.query.filter_by(ai_analyzed=True).count(),
+        'panel_judged': panel_record.judged_total(),
         'open_threats': Threat.query.filter(Threat.status == 'active').count(),
         'active_node_count': node_agg[0] or 0,
         'total_ai_from_nodes': node_agg[1] or 0,
@@ -1046,6 +1049,7 @@ def dashboard_snapshot():
                 'INFO':     sev_counts.get('info', 0),
             },
             'ai_analyzed': counts['ai_analyzed'],
+            'panel_judged': counts['panel_judged'],
             'open_threats': counts['open_threats'],
             'swarm': {'instance_count': counts['active_node_count'], 'swarm_total': counts['swarm_total']},
             'ai_swarm': {'active_count': counts['total_ai_from_nodes']},

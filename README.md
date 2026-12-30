@@ -55,7 +55,8 @@ The full rules, in plain words, with every setting: [docs/consensus-operating-gu
 4. **Review.** Every model on the panel judges it in parallel, with a time limit.
 5. **Challenge** (high and critical). Each model sees the others' answers, unnamed, and may change its mind once.
 6. **Verify.** The hub checks its own records (a threat-feed hit, a second detector). Models agreeing is not proof: a verdict
-   is *unverified* until something on this network confirms it. A model from a different maker double-checks.
+   is *unverified* until something on this network confirms it. A model from a different maker double-checks when one is
+   available, and the verdict says when none was.
 7. **Score.** The quorum ("3 of 4 agreed"), who disagreed, and any outlier are saved with the verdict.
 8. **A person decides** on any proposed block, unless a person has granted a narrow, time-limited standing permission.
 
@@ -80,7 +81,8 @@ TAXII 2.1 (`/taxii2/`).
 ## What it watches
 
 The agents are listed in `backend/agents/agent_catalog.py`; each can be switched on or off in Settings, and the **Defence
-coverage** card there shows which jobs are covered right now ([docs/defence-coverage.md](docs/defence-coverage.md)).
+coverage** card there shows which jobs are covered right now, on which machines, and how many findings really got a full AI
+verdict in the last 30 days ([docs/defence-coverage.md](docs/defence-coverage.md)).
 
 - **Network:** nmap sweep of the LAN (new hosts, risky open ports), Pi-hole DNS, listening sockets
 - **Host:** logins and system messages (`auth.log` and `syslog`, or the systemd journal), RustDesk sign-ins, suspicious processes (reverse shells, miners), disk and service health

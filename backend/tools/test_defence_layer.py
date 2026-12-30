@@ -264,8 +264,9 @@ class AttackMap(unittest.TestCase):
         self.assertEqual(attack_map.techniques(None), [])
 
     def test_the_coverage_names_only_real_agents(self):
-        windows = {'WinLoginAgent', 'WinProcessAgent'}
-        for _, _, names, kinds in attack_map.COVERAGE:
+        windows = {'WinLoginAgent', 'WinPortAgent', 'WinProcessAgent', 'WinEventAgent', 'WinDefenderAgent', 'WinStabilityAgent'}
+        for _, _, names, kinds, scope in attack_map.COVERAGE:
+            self.assertIn(scope, (attack_map.EVERY, attack_map.ONCE))
             self.assertLessEqual(set(names), set(agent_catalog.CATALOG) | windows)
             self.assertLessEqual(set(kinds), set(attack_map.BY_TYPE))
 
@@ -283,7 +284,7 @@ class AttackMap(unittest.TestCase):
         self.assertEqual(job({**good, 'status': 'offline'})[0]['state'], 'problem')
         self.assertEqual(job({**good, 'status': 'disabled'})[0]['state'], 'off')
         self.assertEqual(job()[0]['state'], 'off')
-        self.assertEqual(job({**good, 'status': 'offline'}, {**good, 'name': 'AuthLogAgent@node1'})[0]['state'], 'working')
+        self.assertEqual(job({**good, 'status': 'offline'}, {**good, 'name': 'AuthLogAgent@node1'})[0]['state'], 'partial')      # each machine watches only itself
 
 
 class Hub(unittest.TestCase):

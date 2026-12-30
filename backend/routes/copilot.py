@@ -67,8 +67,10 @@ def _verdict_text(raw) -> str:
     c = v.get("consensus") if isinstance(v, dict) else None
     if not isinstance(c, dict) or not c.get("consensus_verdict"):
         return ""
+    from agents.panel_rules import agreed_on
     q = c.get("quorum") if isinstance(c.get("quorum"), dict) else {}
-    agreed = f", {q['agreed']} of {q['answered']} AIs agreed" if q.get("answered") else ""
+    votes = c.get("votes") if isinstance(c.get("votes"), dict) else {}
+    agreed = f", {q['agreed']} of {q['answered']} AIs agreed{agreed_on(c.get('consensus_verdict'), votes.get('malicious'))}" if q.get("answered") else ""
     return f"AI verdict: {c['consensus_verdict']}{agreed}."
 
 

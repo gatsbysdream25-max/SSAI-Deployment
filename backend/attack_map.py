@@ -56,61 +56,130 @@ def techniques(type_, target=''):
     return [{'id': i, 'name': TECHNIQUES[i]} for i in ids]
 
 
-# What does each job: (function, what it does in plain words, agent names of which any one is enough, finding kinds it raises)
+# What does each job. Fields: function, what it does in plain words, agent names (any one is enough on a machine), finding kinds it
+# raises, and where it has to run:
+#   EVERY   on every machine: a machine without it is named, because its neighbour's sensor does not watch it
+#   ONCE    once for the whole installation, or only where the thing it watches exists
+EVERY, ONCE = 'every machine', 'once'
 COVERAGE = (
-    ('Identify', 'Finds devices with risky open ports', ('NetworkScanAgent',), ('suspicious-port',)),
-    ('Identify', 'Finds weak settings and missing security updates', ('HostPostureAgent',), ()),
-    ('Protect', 'Attacks SwarmSentinel itself to check that it holds', ('RedTeamAgent',), ()),
+    ('Identify', 'Finds devices with risky open ports', ('NetworkScanAgent',), ('suspicious-port',), ONCE),
+    ('Identify', 'Finds weak settings and missing security updates (Linux)', ('HostPostureAgent',), (), ONCE),
+    ('Protect', 'Attacks SwarmSentinel itself to check that it holds', ('RedTeamAgent',), (), ONCE),
     ('Detect', 'Watches logins and password guessing', ('AuthLogAgent', 'WinLoginAgent'),
-     ('ssh-login', 'brute-force', 'brute-force-success', 'sudo-failure', 'remote-login')),
-    ('Detect', 'Watches RustDesk remote-desktop sign-ins', ('RustDeskAgent',), ('rustdesk-sign-in', 'rustdesk-lockout')),
+     ('ssh-login', 'brute-force', 'brute-force-success', 'sudo-failure', 'remote-login'), EVERY),
+    ('Detect', 'Watches RustDesk remote-desktop sign-ins', ('RustDeskAgent',), ('rustdesk-sign-in', 'rustdesk-lockout'), ONCE),
     ('Detect', 'Watches programs for miners and reverse shells', ('ProcessMonitorAgent', 'WinProcessAgent'),
-     ('suspicious-process', 'suspicious-script')),
-    ('Detect', 'Watches connections for malware calling home', ('SocketWatchAgent',), ('c2-beacon', 'intel-match', 'unexpected-listener')),
+     ('suspicious-process', 'suspicious-script'), EVERY),
+    ('Detect', 'Notices programs that start accepting connections', ('SocketWatchAgent', 'WinPortAgent'), ('unexpected-listener',), EVERY),
+    ('Detect', 'Watches connections for malware calling home', ('SocketWatchAgent',), ('c2-beacon',), EVERY),
+    ('Detect', 'Matches connections and name lookups against lists of known bad addresses', ('IntelFeedAgent',), ('intel-match',), EVERY),
     ('Detect', 'Watches system files and start-up locations', ('HostHealthAgent',),
-     ('file-modification', 'persistence-change', 'service-failure')),
-    ('Detect', 'Matches traffic against lists of known bad addresses', ('IntelFeedAgent',), ('intel-match',)),
-    ('Detect', 'Watches name lookups (Pi-hole)', ('PiHoleAgent',), ('dns-anomaly', 'malicious-domain')),
-    ('Detect', 'Inspects network traffic (Suricata)', ('SuricataAgent',), ()),
-    ('Detect', 'Decoy ports that catch someone looking around inside', ('DecoyAgent',), ('decoy-touched',)),
-    ('Detect', 'Notices when a machine goes quiet', ('FleetWatchAgent',), ('node-silent',)),
-    ('Respond', 'Several AI models judge each serious finding', ('SwarmConsensusAgent',), ()),
-    ('Respond', 'Blocks end by themselves when their time is up', ('RemediationSweepAgent',), ()),
+     ('file-modification', 'persistence-change', 'service-failure'), EVERY),
+    ('Detect', 'Reads system messages for break-in attempts and crashes', ('SyslogAgent', 'WinStabilityAgent'),
+     ('intrusion-attempt', 'syn-flood', 'firewall-block', 'refused-connection'), EVERY),
+    ('Detect', 'Notices new services, accounts, scheduled tasks and cleared logs (Windows)', ('WinEventAgent',),
+     ('new-service', 'new-account', 'admin-change', 'new-scheduled-task', 'log-cleared'), ONCE),
+    ('Detect', 'Reports what Microsoft Defender finds, and when it is off (Windows)', ('WinDefenderAgent',), ('malware-detected',), ONCE),
+    ('Detect', 'Watches name lookups (Pi-hole)', ('PiHoleAgent',), ('dns-anomaly', 'malicious-domain'), ONCE),
+    ('Detect', 'Brings in quarantined phishing e-mail for review', ('EmailQuarantineAgent',), ('email-quarantine',), ONCE),
+    ('Detect', 'Inspects network traffic (Suricata)', ('SuricataAgent',), (), ONCE),
+    ('Detect', 'Decoy ports that catch someone looking around inside', ('DecoyAgent',), ('decoy-touched',), ONCE),
+    ('Detect', 'Notices when a machine goes quiet', ('FleetWatchAgent',), ('node-silent',), ONCE),
+    ('Respond', 'Several AI models judge each medium, high and critical finding', ('SwarmConsensusAgent',), (), ONCE),
+    ('Respond', 'A model from another maker checks the verdict', ('ConsensusVerifierAgent',), (), ONCE),
+    ('Respond', 'Blocks end by themselves when their time is up', ('RemediationSweepAgent',), (), ONCE),
 )
+# An agent whose own work is only half of the job: one of these must work too.
+NEEDS_TOO = {'IntelFeedAgent': (('SocketWatchAgent', 'PiHoleAgent'), 'the lists are loaded, but no agent that compares traffic with them is working')}
+# In the catalog, but not a defensive job of its own. A test checks that every other agent is in COVERAGE.
+NOT_A_JOB = frozenset({'LocalAnalyzerAgent'})           # one model's opinion, before the panel votes
 
 FUNCTIONS = ('Identify', 'Protect', 'Detect', 'Respond', 'Recover')
 
 # Jobs no agent does, said out loud so the card never reads as complete when it is not.
 NOT_COVERED = (
-    ('Recover', 'Backups are not made or checked for you', 'run deploy/backup_full.sh regularly and deploy/test-restore.sh after it'),
     ('Identify', 'Known vulnerabilities (CVEs) in network devices are not scanned for', 'use GVM/OpenVAS, for example from Kali Purple'),
+    ('Protect', 'Phones, TVs and other devices without an agent are seen only from the network', 'keep them updated; put them on a guest network'),
+    ('Detect', 'Files are not scanned for malware (on Windows, Defender does that)', 'on Linux, use a virus scanner such as ClamAV'),
+    ('Recover', 'Backups are not made or checked for you', 'run deploy/backup_full.sh regularly and deploy/test-restore.sh after it'),
 )
+ENOUGH = 0.8                  # the panel's and the verifier's jobs count as done when they were for at least this share of findings
 
 
-def coverage(agents):
+def _machine(agent):
+    """'node1' for 'AuthLogAgent@node1'; the hub's own agents have no '@'."""
+    return str(agent.get('name') or '').partition('@')[2] or 'this hub'
+
+
+def _works(agent):
+    return agent.get('status') == 'active' and not agent.get('last_error')
+
+
+def _state(names, scope, by_name, machines):
+    """(state, why, working machines, machines without it) for one job."""
+    rows = [r for n in names for r in by_name.get(n, ())]
+    on = sorted({_machine(r) for r in rows if _works(r)})
+    broken = [r for r in rows if not _works(r) and r.get('status') != 'disabled' and _machine(r) not in on]
+    absent = sorted(m for m in machines if m not in on) if scope == EVERY else sorted({_machine(r) for r in broken})
+    reason = next((r['last_error'] for r in broken if r.get('last_error')), None)
+    if not on:
+        if broken:
+            return 'problem', reason or f"{broken[0].get('name')} is {broken[0].get('status')}", on, absent
+        return 'off', 'switched off, or not set up here', on, absent
+    for name in names:
+        needed, why = NEEDS_TOO.get(name, ((), ''))
+        if needed and not any(_works(r) for n in needed for r in by_name.get(n, ())):
+            return 'problem', why, [], absent
+    if absent:
+        return 'partial', f"on {len(on)} of {len(on) + len(absent)} machines; not on {', '.join(absent)}" + (f' ({reason})' if reason else ''), on, absent
+    return 'working', f'on {len(on)} machines' if len(on) > 1 else '', on, absent
+
+
+def _panel_state(names, state, why, record):
+    """The panel's and the verifier's jobs go by what they did, not by whether the agent runs: a panel that keeps answering with too
+    few models is running, but it is not a consensus."""
+    if state != 'working' or not record:
+        return state, why
+    if 'SwarmConsensusAgent' in names:
+        due = record['total'] - record['waiting']
+        if not due:
+            return state, f"no finding needed a verdict in the last {record['days']} days"
+        parts = [f"{record[k]} {text}" for k, text in (('degraded', 'degraded (not enough models behind them)'), ('gave_up', 'no answer'),
+                                                       ('not_judged', 'not judged')) if record[k]]
+        why = f"last {record['days']} days: {record['full']} of {due} got a full verdict" + (f"; {', '.join(parts)}" if parts else '')
+        return ('working' if record['full'] >= ENOUGH * due else 'partial'), why
+    if 'ConsensusVerifierAgent' in names:
+        judged = record['full'] + record['degraded']
+        if not judged:
+            return state, f"no verdict to check in the last {record['days']} days"
+        why = f"last {record['days']} days: {record['checked']} of {judged} verdicts were checked"
+        return ('working' if record['checked'] >= ENOUGH * judged else 'partial'), why
+    return state, why
+
+
+def coverage(agents, record=None):
     """What this installation covers now. `agents`: [{'name', 'status', 'last_error'}] as Agent.to_dict() gives them, every
-    machine together. A job counts as covered only while an agent doing it is active and can see: a failing, silent or blind one
-    is listed with its reason, because a coverage chart that counts installed parts instead of working ones is a false comfort."""
+    machine together; `record`: panel_record.recent(). A job counts as working only while its agent is active and can see, on every
+    machine that needs it. One done on some machines only, or a panel that often lacks models, is 'partial'; a failing, silent or
+    blind agent is a 'problem' with its reason. Counting installed parts instead of working ones would be a false comfort."""
+    agents = list(agents)
     by_name = {}
     for a in agents:
         by_name.setdefault(str(a.get('name') or '').split('@')[0], []).append(a)
-    functions = {f: {'name': f, 'working': 0, 'total': 0, 'jobs': []} for f in FUNCTIONS}
+    machines = {_machine(a) for a in agents}
+    functions = {f: {'name': f, 'working': 0, 'partial': 0, 'total': 0, 'jobs': []} for f in FUNCTIONS}
     seen = set()
-    for function, what, names, kinds in COVERAGE:
-        rows = [r for n in names for r in by_name.get(n, ())]
-        good = [r for r in rows if r.get('status') == 'active' and not r.get('last_error')]
-        if good:
-            state, why = 'working', f'on {len(good)} machine(s)' if len(good) > 1 else ''
+    for function, what, names, kinds, scope in COVERAGE:
+        state, why, on, absent = _state(names, scope, by_name, machines)
+        state, why = _panel_state(names, state, why, record)
+        if on:
             seen.update(t['id'] for k in kinds for t in techniques(k))
-        else:
-            bad = next((r for r in rows if r.get('last_error')), None) or next((r for r in rows if r.get('status') != 'disabled'), None)
-            state = 'problem' if bad else 'off'
-            why = (bad.get('last_error') or f"{bad.get('name')} is {bad.get('status')}") if bad else 'switched off, or not set up here'
-        functions[function]['jobs'].append({'what': what, 'state': state, 'why': why, 'agents': list(names)})
+        functions[function]['jobs'].append({'what': what, 'state': state, 'why': why, 'agents': list(names), 'machines': on, 'not_on': absent})
     for function, what, fix in NOT_COVERED:
-        functions[function]['jobs'].append({'what': what, 'state': 'manual', 'why': fix, 'agents': []})
+        functions[function]['jobs'].append({'what': what, 'state': 'manual', 'why': fix, 'agents': [], 'machines': [], 'not_on': []})
     for f in functions.values():
         f['total'] = len(f['jobs'])
         f['working'] = sum(j['state'] == 'working' for j in f['jobs'])
-    return {'functions': [functions[f] for f in FUNCTIONS],
+        f['partial'] = sum(j['state'] == 'partial' for j in f['jobs'])
+    return {'functions': [functions[f] for f in FUNCTIONS], 'panel': record,
             'techniques': [{'id': i, 'name': TECHNIQUES[i]} for i in sorted(seen)]}

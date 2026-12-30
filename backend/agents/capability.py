@@ -34,8 +34,8 @@ LEVEL_MEANING = {
     0: "this machine cannot run the host sensors natively",
     1: "watches this machine only",
     2: "watches this machine and the network, with a dashboard, but no AI panel yet",
-    3: "full protection with an AI panel that must agree before a serious verdict",
-    4: "full protection with the same AI panel, run entirely on this machine's own models so it works offline (not a stronger panel; cloud models are often stronger)",
+    3: "every check this machine can run, with an AI panel that must agree before a serious verdict",
+    4: "every check this machine can run, with the same AI panel, run entirely on this machine's own models so it works offline (not a stronger panel; cloud models are often stronger)",
 }
 
 LEVEL_MEANING_NO_HOST = {
@@ -170,7 +170,7 @@ def _result(level, can, cannot, facts, advice) -> Dict[str, object]:
     """Build the final answer dict for the capability report: the level, what works, what does not, and a one-line
     summary."""
     # Without systemd (a plain container) the dashboard and AI panel work, but this machine's own logs and services are not watched,
-    # so the "full protection" wording would overstate it.
+    # so the "every check" wording would overstate it.
     host_watching = bool(facts.get("has_systemd")) or level == 0
     if level >= 2 and not host_watching:
         meaning = LEVEL_MEANING_NO_HOST[level]

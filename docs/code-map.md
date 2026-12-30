@@ -45,6 +45,7 @@ Two programs run on the main machine (the **hub**): the **web app** (dashboard +
 | `routes/agents.py`, `routes/status.py`, `routes/copilot.py` | Agent status, health, and the read-only door used by Microsoft Copilot/Teams |
 | `remediation.py` | Works out what a finding's indicator *is* (address, domain, file) and applies or undoes a block honestly |
 | `remediation_queue.py` | Turns a trusted verdict into a **proposal**, never an action |
+| `panel_record.py` | What the AI panel really did in the last 30 days: full, degraded and missing verdicts (coverage card) |
 | `attack_map.py` | Which MITRE ATT&CK technique a finding points to, and which defensive jobs are covered right now (Settings card) |
 | `findings.py` | "Same problem seen again" memory, so repeats are counted instead of re-alerting |
 | `sanitizer.py` | Replaces addresses, host names, user names and secrets with tokens before anything goes to a cloud AI |

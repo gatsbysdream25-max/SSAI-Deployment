@@ -43,6 +43,9 @@ def _caveats(consensus: dict) -> list:
         out.append(f"An independent model ({verification.get('verifier')}) DISAGREES and says {verification.get('verdict')}.")
     elif verification.get("status") == "unavailable":
         out.append("Not independently checked: " + str(verification.get("reason") or "no independent model was available") + ".")
+    stood, answered = quorum.get("severity_agreed"), quorum.get("answered")
+    if isinstance(stood, int) and isinstance(answered, int) and 0 < answered and stood * 2 <= answered:
+        out.append(f"SEVERITY CONTESTED: only {stood} of {answered} models rated it {consensus.get('consensus_severity')} or worse.")
     for o in consensus.get("outliers") or []:
         out.append(f"Outlier: {o.get('ai')} {o.get('why')}.")
     if consensus.get("recalled_from"):
@@ -69,7 +72,8 @@ def build(threat: dict, proposal: Optional[dict] = None) -> dict:
         "challenge": consensus.get("challenge") or {},
         "local_proof": consensus.get("evidence") or {},
         "independent_check": consensus.get("verification") or {},
-        "proposed": {"action": consensus.get("recommended_action"), "mitre": consensus.get("mitre_ttps") or [], "remediation": proposal},
+        "proposed": {"action": consensus.get("recommended_action"), "mitre": consensus.get("mitre_ttps") or [],
+                     "mitre_votes": consensus.get("mitre_votes") if isinstance(consensus.get("mitre_votes"), dict) else {}, "remediation": proposal},
         "caveats": _caveats(consensus),
         "timeline": {"state": flow.get("final_state"), "steps": flow.get("steps") or [], "total_seconds": flow.get("total_seconds"),
                      "budget_seconds": flow.get("budget_seconds"), "over_budget": flow.get("over_budget")},
@@ -119,7 +123,8 @@ def to_markdown(report: dict) -> str:
     proposed = report["proposed"]
     lines += ["", "## Proposed fix", "", proposed.get("action") or "No action was proposed by the panel."]
     if proposed.get("mitre"):
-        lines.append("MITRE ATT&CK: " + ", ".join(proposed["mitre"]))
+        named = proposed.get("mitre_votes") or {}
+        lines.append("MITRE ATT&CK: " + ", ".join(f"{t} (named by {named[t]})" if t in named else t for t in proposed["mitre"]))
     remediation = proposed.get("remediation")
     if remediation:
         lines.append(f"Remediation proposal: {remediation.get('kind')} {remediation.get('target')} - {remediation.get('status')}"

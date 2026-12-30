@@ -117,7 +117,7 @@
   <div class="hint" id="version-line" style="margin:6px 0"></div>
   <div class="agent-card" id="update-card" style="display:none"></div>
 
-  <div class="section-title" style="margin-top:34px">Defence coverage — which jobs are being done right now, by the five NIST functions. A job counts only while an agent doing it works.</div>
+  <div class="section-title" style="margin-top:34px">Defence coverage — which jobs are being done right now, by the five NIST functions. A job counts only while an agent doing it works, on every machine that needs it.</div>
   <div class="agent-card" id="coverage-card"><div class="hint">Checking…</div></div>
 
   <div class="section-title" style="margin-top:34px">Admin account — you are signed in. Change the password here; other signed-in sessions end when you do.</div>
@@ -688,15 +688,15 @@ async function loadCapability() {
 
 async function loadCoverage() {
   const card = document.getElementById('coverage-card');
-  const mark = { working: '✅', problem: '❌', off: '⚪', manual: '✋' };
+  const mark = { working: '✅', partial: '🟡', problem: '❌', off: '⚪', manual: '✋' };
   try {
     const res = await fetch('/api/status/coverage');
     if (!res.ok) throw new Error(res.statusText);
     const c = await res.json();
-    card.innerHTML = c.functions.map(f => `<div class="hint" style="margin:8px 0 4px"><b>${escH(f.name)}</b>: ${f.working} of ${f.total} working</div>
+    card.innerHTML = c.functions.map(f => `<div class="hint" style="margin:8px 0 4px"><b>${escH(f.name)}</b>: ${f.working} of ${f.total} working${f.partial ? `, ${f.partial} partly` : ''}</div>
       <ul>${f.jobs.map(j => `<li>${mark[j.state] || ''} ${escH(j.what)}${j.why ? ` <span class="hint">${escH(j.why)}</span>` : ''}</li>`).join('')}</ul>`).join('')
-      + `<div class="hint" style="margin-top:8px">✅ working · ❌ on, but cannot do its job · ⚪ off · ✋ yours to do</div>
-      <div class="hint" style="margin-top:8px">MITRE ATT&amp;CK techniques watched for now: ${escH(c.techniques.map(t => t.id + ' ' + t.name).join(', ') || 'none')}</div>`;
+      + `<div class="hint" style="margin-top:8px">✅ working · 🟡 only partly (see why) · ❌ on, but cannot do its job · ⚪ off · ✋ yours to do</div>
+      <div class="hint" style="margin-top:8px">MITRE ATT&amp;CK techniques at least one working sensor can point to (not a promise that every use of them is caught): ${escH(c.techniques.map(t => t.id + ' ' + t.name).join(', ') || 'none')}</div>`;
   } catch (e) {
     card.innerHTML = '<div class="hint">Could not read the coverage: ' + escH(e.message) + '</div>';
   }

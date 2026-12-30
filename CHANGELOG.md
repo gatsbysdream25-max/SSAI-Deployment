@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased: verdicts and coverage say only what is true
+
+- **A finding's severity now needs half of the agreeing models behind it.** A tie between different answers used to go to the highest, so
+  one model of three could make a finding critical. Automatic actions go by the most serious rating any agreeing model gave, so
+  this never makes SwarmSentinel readier to act alone.
+- **"4 of 4 agreed" no longer hides a split.** A suspicious verdict says how many models said malicious; the details show how many stood
+  behind the severity and how many named each ATT&CK technique; the incident report warns when the severity was contested.
+- **The Defence coverage card is stricter.** One working machine used to make a job "working" for all of them. It now says "partly" and
+  names the machines without it. The AI panel and the independent check are judged by their record of the last 30 days, not by whether
+  they run. Six jobs that were missing are listed, and two more things SwarmSentinel does not do.
+- The dashboard tile "AI Analyzed" is now **"AI Panel Judged"** and counts only findings the panel voted on.
+- "Full protection" is no longer claimed for any level.
+
 ## 2026-12-28 (v0.1.18): weak verdicts are not reused, and raised findings get a second look
 
 - **A finding the panel raises to high or critical now gets the challenge round.** Only the detector's severity used to count, so a

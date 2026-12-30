@@ -1,7 +1,7 @@
 import os
 
 from flask import Blueprint, jsonify, request
-from models import Threat, Agent
+from models import Threat, Agent, Node
 from auth import is_admin
 
 status_bp = Blueprint('status', __name__)
@@ -57,7 +57,11 @@ def coverage():
     if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     import attack_map
-    return jsonify(attack_map.coverage([a.to_dict() for a in Agent.query.all()]))
+    import panel_record
+    # An agent row outlives a machine that was removed from the hub; only enrolled machines and the hub itself count.
+    enrolled = {n.node_id for n in Node.query.all()}
+    rows = [a for a in Agent.query.all() if '@' not in (a.name or '') or a.name.split('@', 1)[1] in enrolled]
+    return jsonify(attack_map.coverage([a.to_dict() for a in rows], panel_record.recent()))
 
 
 @status_bp.route('/capability', methods=['GET'])

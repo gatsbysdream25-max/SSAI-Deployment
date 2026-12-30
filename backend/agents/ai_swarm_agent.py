@@ -114,7 +114,8 @@ try:
     import voters
     from screenshot_ai import analyze_screenshot_image, screenshot_unavailable_reason, vision_model
     from panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, answer_changes, cap_shares, choose_severity, clamp_confidence,
-                             decide_verdict, format_peers, outliers, peer_labels, ttps_and_action, verdict_of, vote_weight_pair)
+                             decide_verdict, format_peers, outliers, peer_labels, ttps_and_action, verdict_of, vote_weight_pair, highest_severity,
+                             severity_support, technique_votes)
     from ai_providers import (_TIMEOUT_CLOUD, _TIMEOUT_LOCAL, _AnthropicProvider, _build_provider, _GeminiProvider,
                               _HuggingFaceProvider, _OllamaModelProvider, _OllamaProvider, _OpenAICompatProvider, _private_endpoint,
                               _required_entry)
@@ -131,7 +132,8 @@ except ImportError:                       # imported as agents.ai_swarm_agent by
     from agents.screenshot_ai import analyze_screenshot_image, screenshot_unavailable_reason, vision_model
     from agents.panel_rules import (MAX_VOTER_SHARE, _CHALLENGE_PROMPT, _position, _quorum, answer_changes, cap_shares, choose_severity,
                                     clamp_confidence, decide_verdict, format_peers, outliers, peer_labels, ttps_and_action,
-                                    verdict_of, vote_weight_pair)
+                                    verdict_of, vote_weight_pair, highest_severity,
+                                    severity_support, technique_votes)
     from agents.ai_providers import (_TIMEOUT_CLOUD, _TIMEOUT_LOCAL, _AnthropicProvider, _build_provider, _GeminiProvider,
                                      _HuggingFaceProvider, _OllamaModelProvider, _OllamaProvider, _OpenAICompatProvider, _private_endpoint,
                                      _required_entry)
@@ -1538,6 +1540,7 @@ class AiSwarmAnalyzer:
         out = {
             "quorum":             _quorum(consensus_verdict, mal, sus, ben, n, avg_conf, answered_names, panel),
             "consensus_severity": consensus_sev,
+            "highest_severity":   highest_severity(group, consensus_verdict),
             "consensus_verdict":  consensus_verdict,
             "confidence":         avg_conf,
             "ai_count":           n,
@@ -1548,8 +1551,11 @@ class AiSwarmAnalyzer:
             "positions":          [_position(r) for r in results],
             "outliers":           outliers(results, consensus_verdict, consensus_sev),
             "mitre_ttps":         ttps,
+            "mitre_votes":        technique_votes(group),
             "recommended_action": action,
         }
+        if consensus_verdict != "benign":
+            out["quorum"]["severity_agreed"] = severity_support(results, consensus_sev)
         if any(f != 1.0 or g != 1.0 for f, g in pairs):
             out["vote_weights"] = {r.get("ai"): (round(f, 3) if f == g else {"firm": round(f, 3), "flag": round(g, 3)})
                                    for r, (f, g) in zip(results, pairs)}

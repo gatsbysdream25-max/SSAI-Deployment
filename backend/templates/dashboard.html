@@ -903,7 +903,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
       <div class="sum-card"><div class="sum-num num-med" id="cnt-MEDIUM">0</div><div class="sum-label">Medium</div></div>
       <div class="sum-card"><div class="sum-num num-low" id="cnt-LOW">0</div><div class="sum-label">Low</div></div>
       <div class="sum-card"><div class="sum-num num-info" id="cnt-total">0</div><div class="sum-label">Total stored</div></div>
-      <div class="sum-card"><div class="sum-num num-ai" id="cnt-ai-analyzed">0</div><div class="sum-label">AI Analyzed</div></div>
+      <div class="sum-card"><div class="sum-num num-ai" id="cnt-ai-analyzed">0</div><div class="sum-label">AI Panel Judged</div></div>
       <div class="sum-card"><div class="sum-num" id="cnt-instances" style="color:var(--accent2);">0</div><div class="sum-label">Instances</div></div>
       <div class="sum-card"><div class="sum-num" id="cnt-swarm-agents" style="color:var(--green);">0</div><div class="sum-label">Swarm Agents</div></div>
       <div class="sum-card"><div class="sum-num" id="cnt-download-num" style="color:var(--yellow);">1</div><div class="sum-label">Download #</div></div>
@@ -953,7 +953,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
           <button class="flt-btn active" data-on-click="setFilter" data-args='["ALL"]'>All</button>
           <button class="flt-btn" data-on-click="setFilter" data-args='["CRITICAL"]'>Critical</button>
           <button class="flt-btn" data-on-click="setFilter" data-args='["HIGH"]'>High</button>
-          <button class="flt-btn" data-on-click="setFilter" data-args='["AI_ANALYZED"]'>AI Analyzed</button>
+          <button class="flt-btn" data-on-click="setFilter" data-args='["AI_ANALYZED"]'>AI Panel Judged</button>
         </div>
       </div>
       <div class="tbl-scroll">
@@ -1169,7 +1169,7 @@ function addThreat(t, isNew) {
   if (allThreats.find(x => x.id === t.id)) return;
   t._isNew = isNew;
   allThreats.unshift(t);
-  if (t.ai_verdict) aiAnalyzedCount++;
+  if (consensusOf(t.ai_verdict)) aiAnalyzedCount++;
   updateSummary();
 }
 
@@ -1179,11 +1179,11 @@ function addOrUpdateThreat(t, isNew) {
     // Merge every poll's copy (2026-09-30): status changes made elsewhere, new sightings and re-alert state used to be
     // ignored here unless an AI verdict had just arrived.
     const prev = allThreats[idx];
-    if (!prev.ai_verdict && t.ai_verdict) aiAnalyzedCount++;
+    if (!consensusOf(prev.ai_verdict) && consensusOf(t.ai_verdict)) aiAnalyzedCount++;
     allThreats[idx] = { ...prev, ...t, _isNew: false };
   } else {
     t._isNew = isNew;
-    if (t.ai_verdict) aiAnalyzedCount++;
+    if (consensusOf(t.ai_verdict)) aiAnalyzedCount++;
     allThreats.unshift(t);
   }
   updateSummary();
@@ -1196,7 +1196,7 @@ function updateSummary() {
   if (serverTotals) {
     c = Object.assign(c, serverTotals.by_severity);
     total = serverTotals.total_threats;
-    analyzed = serverTotals.ai_analyzed;
+    analyzed = serverTotals.panel_judged;
   } else {
     allThreats.forEach(t => { const l = t.severity_label || 'INFO'; c[l in c ? l : 'INFO']++; });
   }
@@ -1206,6 +1206,9 @@ function updateSummary() {
   setText('cnt-LOW',      c.LOW + c.INFO);
   setText('cnt-total',    total);
   setText('cnt-ai-analyzed', analyzed);
+  const judgedEl = document.getElementById('cnt-ai-analyzed');
+  if (judgedEl && serverTotals) judgedEl.title = `${analyzed} findings have a verdict from the AI panel. ${Math.max(0, serverTotals.ai_analyzed - analyzed)}`
+    + ' more were looked at by one local model only, which is not a consensus. Low and informational findings are not sent to the panel.';
   const open = serverTotals && typeof serverTotals.open_threats === 'number' ? serverTotals.open_threats : null;
   const totalEl = document.getElementById('cnt-total');
   if (totalEl) totalEl.title = `${total} findings stored (open and closed)` + (open !== null ? `; ${open} open now` : '') +
@@ -1221,7 +1224,7 @@ function setFilter(f) {
       (f === 'ALL'         && label === 'All')         ||
       (f === 'CRITICAL'    && label === 'Critical')     ||
       (f === 'HIGH'        && label === 'High')         ||
-      (f === 'AI_ANALYZED' && label === 'AI Analyzed');
+      (f === 'AI_ANALYZED' && label === 'AI Panel Judged');
     b.classList.toggle('active', match);
   });
   renderTable();
@@ -1254,7 +1257,7 @@ function groupThreats(list) {
 function renderTable() {
   const tbody = document.getElementById('threat-body');
   let visible = allThreats;
-  if      (activeFilter === 'AI_ANALYZED') visible = allThreats.filter(t => t.ai_verdict);
+  if      (activeFilter === 'AI_ANALYZED') visible = allThreats.filter(t => consensusOf(t.ai_verdict));
   else if (activeFilter !== 'ALL')         visible = allThreats.filter(t => t.severity_label === activeFilter);
 
   if (visible.length === 0) {
@@ -2065,7 +2068,9 @@ function aiSummaryHtml(t) {
   const icon = { malicious: '🔴', suspicious: '🟡' }[c.consensus_verdict] || '🟢';
   const q = c.quorum;
   const n = c.ai_count || (c.ai_sources || []).length;
-  const parts = [q ? `${q.agreed} of ${q.answered} AIs agreed` : (n ? `${n} AI(s) answered` : ''),
+  // "suspicious" counts the models that said malicious too, so say so (panel_rules.agreed_on).
+  const mal = c.consensus_verdict === 'suspicious' && c.votes ? c.votes.malicious || 0 : 0;
+  const parts = [q ? `${q.agreed} of ${q.answered} AIs agreed${mal ? ` it is at least suspicious (${mal} said malicious)` : ''}` : (n ? `${n} AI(s) answered` : ''),
                  c.confidence != null ? `${c.confidence}% confident` : '',
                  q && q.degraded ? '⚠ DEGRADED: needs a person' : '', q && q.local_only ? 'local models only' : ''].filter(Boolean);
   const act = c.recommended_action ? `<div class="home-tcard-ai-act"><b>Suggested next step:</b> ${esc(c.recommended_action)}</div>` : '';
@@ -2080,9 +2085,10 @@ function aiDetailHtml(t) {
   const who = (c.ai_sources || []).join(', ');
   const notes = (c.specialist_notes && typeof c.specialist_notes === 'object')
     ? Object.entries(c.specialist_notes).map(([p, n]) => `<div class="ai-note"><b>${esc(p)}:</b> ${esc(n)}</div>`).join('') : '';
-  const ttps = (c.mitre_ttps || []).length ? `<div><b>MITRE ATT&amp;CK:</b> ${esc(c.mitre_ttps.join(', '))}</div>` : '';
+  const ttps = (c.mitre_ttps || []).length ? `<div><b>MITRE ATT&amp;CK:</b> ${esc(c.mitre_ttps.map(x => c.mitre_votes && c.mitre_votes[x] ? `${x} (named by ${c.mitre_votes[x]})` : x).join(', '))}</div>` : '';
+  const sevBy = q => q && q.severity_agreed != null ? `<div><b>Severity:</b> ${esc(c.consensus_severity)}, ${esc(q.severity_agreed)} of ${esc(q.answered)} AIs rated it that high or higher</div>` : '';
   const recalled = c.recalled_from ? `<div><b>Reused</b> an earlier verdict for the same indicator.</div>` : '';
-  return `${votes ? `<div><b>AI votes:</b> ${esc(votes)}${who ? ` (${esc(who)})` : ''}</div>` : ''}${ttps}${notes}${recalled}`;
+  return `${votes ? `<div><b>AI votes:</b> ${esc(votes)}${who ? ` (${esc(who)})` : ''}</div>` : ''}${sevBy(c.quorum)}${ttps}${notes}${recalled}`;
 }
 
 // Findings the AI panel judges (SwarmConsensusAgent._in_scope). Low and info findings are never sent to it.

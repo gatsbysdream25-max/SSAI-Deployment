@@ -5,11 +5,22 @@ five to say what SwarmSentinel does, what it leaves to a specialist tool, and wh
 coverage** card in Settings shows the same list for your own installation, live: a job counts only while an agent doing it
 is working, not because it is installed.
 
+What the card's marks mean:
+
+- **✅ working:** done now, on every machine that needs it. Each machine's sensors watch only that machine, so a login watcher on one
+  does not cover another.
+- **🟡 partly:** done on some machines (the card names the others), or, for the AI panel and the independent check, done for fewer
+  than 80% of the medium, high and critical findings of the last 30 days. A running panel that keeps lacking models is not a consensus.
+- **❌ problem:** switched on, but it cannot do its job; the reason is shown.
+- **⚪ off** and **✋ yours to do.**
+
+"AI Panel Judged" on the dashboard counts findings the panel voted on. A finding that only one local model looked at is not in it.
+
 | Function | SwarmSentinel does | Leaves to a specialist tool |
 |---|---|---|
 | Identify | Risky open ports on the network (`NetworkScanAgent`); weak settings and missing security updates on each Linux machine (`HostPostureAgent`) | Scanning devices for known vulnerabilities (CVEs): GVM/OpenVAS |
 | Protect | Tests its own defences every 6 hours (`RedTeamAgent`); `deploy/harden.sh` locks down its services | Changing your settings: it tells you the command, you run it |
-| Detect | Logins, RustDesk sign-ins ([setup](rustdesk.md)), programs, connections, system files, threat lists, name lookups, silent machines; decoy ports (`DecoyAgent`); Suricata's alerts (`SuricataAgent`) | Inspecting traffic: Suricata does it, SwarmSentinel reads its alerts. Full packet capture: Arkime, Zeek, Malcolm |
+| Detect | Logins, RustDesk sign-ins ([setup](rustdesk.md)), programs, connections, system files, threat lists, name lookups, silent machines; decoy ports (`DecoyAgent`); Suricata's alerts (`SuricataAgent`) | Inspecting traffic: Suricata does it, SwarmSentinel reads its alerts. Full packet capture: Arkime, Zeek, Malcolm. Scanning files for malware: Defender on Windows, ClamAV on Linux |
 | Respond | Several AI models vote on each serious finding, a person approves, a block ends by itself; incident reports; SIEM, STIX and TAXII export | Case management for a team: TheHive |
 | Recover | `deploy/backup_full.sh`, `deploy/test-restore.sh` (you run them) | Backing up everything else you own |
 

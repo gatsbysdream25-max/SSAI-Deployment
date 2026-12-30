@@ -22,7 +22,7 @@ Options after `--` go to the installer (`--standalone`, `--port`, `--bind` and t
 
 | Your machine | Use | Command |
 |---|---|---|
-| Ubuntu or Debian, with systemd (a PC, a server, a mini-PC, a VM) | **Native install**. Full protection. | `sudo deploy/install.sh` |
+| Ubuntu or Debian, with systemd (a PC, a server, a mini-PC, a VM) | **Native install**. Every check SwarmSentinel has. | `sudo deploy/install.sh` |
 | Anything that runs Docker (Windows, Mac, any Linux) | **Docker**. Dashboard and AI panel work everywhere; watching the host itself is limited, see below. | `docker compose up -d` |
 | Windows or Mac | **Docker Desktop** (above). On Windows you can also use WSL2 with Ubuntu and the native route inside it. To watch a Windows PC itself, install the **native Windows agent** (`docs/windows-agent.md`): one small program, no WSL or Python needed, reporting to a hub. There is no Mac agent yet, so on a Mac only the dashboard, the AI panel and the feeds run, not the host sensors. `deploy\install-windows.ps1 -CheckOnly` checks the PC; without `-CheckOnly` and with `-Package` it sets up WSL2, Ubuntu and the installer in one go. *(WSL2 has not been tested on a real PC yet.)* | `docker compose up -d` |
 | Windows, wanting the hub and Windows itself watched, in one go | **WSL2 + Docker + native agent**. `deploy\install-windows-docker.ps1` sets up WSL2, Docker Engine inside Ubuntu, the hub, and the Windows agent. Run it with `-CheckOnly` first. *(Not yet run end to end on a real PC.)* | `powershell -ExecutionPolicy Bypass -File deploy\install-windows-docker.ps1` |

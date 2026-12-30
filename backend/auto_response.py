@@ -274,7 +274,7 @@ def on_verdict(threat, consensus, audit_path: str, deps: Optional[Deps] = None, 
         if action != "freeze-process" and PendingRemediation.query.filter(
                 PendingRemediation.threat_id == threat.id, PendingRemediation.status.in_(("approved", "approving"))).first():
             return None                                    # a permission already approved this block: never two blocks, two timers
-        sev = action_risk.stricter(threat.severity, consensus.get("consensus_severity"))
+        sev = action_risk.stricter(threat.severity, consensus.get("consensus_severity"), consensus.get("highest_severity"))
         ok, why, gate = action_risk.after_verdict(sev, action, consensus, policy.get("consensus"),
                                                   policy.get("consensus_pause") is True, alerts.a_channel_works(), voters)
         if not ok:

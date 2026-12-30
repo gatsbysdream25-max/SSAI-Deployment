@@ -126,7 +126,7 @@ def check(grant, threat, consensus: dict, target: dict, now: Optional[datetime] 
     if int(consensus.get("confidence") or 0) < grant.min_confidence or int(consensus.get("ai_count") or 0) < grant.min_ai_count:
         return False, "below the grant's confidence or model-count minimum"
     import action_risk
-    sev = action_risk.stricter(consensus.get("consensus_severity"), getattr(threat, "severity", None))
+    sev = action_risk.stricter(consensus.get("consensus_severity"), consensus.get("highest_severity"), getattr(threat, "severity", None))
     if not action_risk.grant_may_cover(sev):
         return False, f"{sev} findings always need a person"         # also stops grants stored before Week 2
     if sev not in {s for s in grant.severities.split(",") if s}:
