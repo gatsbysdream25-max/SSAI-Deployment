@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Defender findings say what happened** (Windows agent 0.2.4): whether Defender removed, quarantined or blocked the threat or
+  could not, and whether it has a record of it running. One reported while Defender was still busy is updated when it is done.
+- **A flagged command no longer reaches the hub.** For a threat in a command line the agent sent the end of the command, which can
+  hold a password. It now sends only the program's name, such as bash.exe.
+- A new Defender detection is reported even if an earlier one for the same file or program was dismissed.
+
 ## 2026-12-30 (v0.1.20): a Settings page you can read
 
 - **Settings is now eight sections with a menu**, one shown at a time, instead of one very long page. Overview shows the four things to

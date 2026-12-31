@@ -258,6 +258,7 @@ def _record_repeat(existing, threat, now):
             return jsonify({'success': True, 'threat': existing.to_dict(), 'deduped': True, 'realert': True,
                             'reason': 'escalated', 'reopened_from': previous,
                             'message': (f'Reopened: it was {previous} as a milder finding and is now {existing.severity}' if existing.severity != milder
+                                        else f'Reopened: it was {previous}, and this is a new detection' if existing.type == 'malware-detected'
                                         else f'Reopened: it was {previous}, and the file has changed again')}), 200
         if previous in watch.FIXED:
             # Watch after a fix (watch.py): count a return while the watch lasts; a resolved finding that keeps coming back

@@ -413,6 +413,47 @@ class EventSensor(EventLogSensor):
                         key=f"ps:{max(e.record_id for e in flagged)}")]
 
 
+_PROGRAM = re.compile(r"[\w.+()-]{1,80}\.(?:exe|com|cmd|bat|scr|msi)", re.IGNORECASE)
+_PROGRAM_PATH = re.compile(r'[A-Za-z]:\\[^"<>|:*?]*?\.(?:exe|com|cmd|bat|scr|msi)(?=["\s]|$)', re.IGNORECASE)
+
+
+def _last_part(path):
+    """The file's name without its folder: the folder often holds the user's name."""
+    return re.split(r"[\\/]", path)[-1].strip()
+
+
+def _program_of(command):
+    """The program a command line starts, or 'a program' when that is not certain. Nothing else of the command is ever returned:
+    it can hold passwords."""
+    command = command.strip()
+    bare = re.match(r"[\w.+-]{1,80}(?=\s|$)", command)                    # powershell -enc ...
+    if bare:
+        return bare.group(0)
+    path = _PROGRAM_PATH.match(command.lstrip('"'))
+    name = _last_part(path.group(0)) if path else ""
+    return name if _PROGRAM.fullmatch(name) else "a program"
+
+
+def defender_item(resource):
+    """(short name, words for a sentence) for the thing Defender names, such as 'file:_C:\\x\\setup.exe' or 'CmdLine:_C:\\x\\bash.exe -c ...'."""
+    kind, marked, rest = (resource or "").partition(":_")
+    kind = kind.lower() if marked else "file"
+    rest = rest if marked else (resource or "")
+    if "cmdline" in kind:
+        program = _program_of(rest)
+        return f"{program} (command line)", f"a command line run by {program}"
+    if kind in ("file", "containerfile", "webfile"):
+        name = _last_part(rest.split("|")[0])[:120] or "a file"            # a webfile goes on with its address, which can hold a token
+    elif kind == "process":
+        name = "a running process"
+    elif kind.startswith(("reg", "runkey")):
+        name = "a registry entry"
+    else:
+        name = _last_part(rest)
+        name = name if _PROGRAM.fullmatch(name) else "an item on this PC"
+    return name, name
+
+
 # ── Windows Defender ──────────────────────────────────────────────────────────────────────────────────────────────────
 class DefenderSensor(Sensor):
     agent_name = "WinDefenderAgent"
@@ -428,11 +469,35 @@ class DefenderSensor(Sensor):
     DETECTIONS = ("$threats = @{}; Get-MpThreat | ForEach-Object { $threats[[string]$_.ThreatID] = $_ }; "
                   "Get-MpThreatDetection | ForEach-Object { [pscustomobject]@{ Id = [string]$_.DetectionID; "
                   "Threat = $threats[[string]$_.ThreatID].ThreatName; Severity = $threats[[string]$_.ThreatID].SeverityID; "
+                  "Status = [int]$_.ThreatStatusID; Succeeded = $_.ActionSuccess; Ran = $threats[[string]$_.ThreatID].DidThreatExecute; "
                   "Resource = (@($_.Resources) | Select-Object -First 1) } } | ConvertTo-Json -Compress")
     POSTURE = ("$s = Get-MpComputerStatus; $p = Get-MpPreference; [pscustomobject]@{ Active = $s.AntivirusEnabled; "
                "FolderAccess = [int]$p.EnableControlledFolderAccess; AsrRules = @($p.AttackSurfaceReductionRules_Ids).Count } "
                "| ConvertTo-Json -Compress")
     SEVERITY = {1: "low", 2: "medium", 4: "high", 5: "high"}      # Defender's own scale: low, moderate, high, severe
+
+    # What Defender did, by its ThreatStatusID. 0 and 1 mean it is still busy; the codes from 102 up are all failures.
+    DONE = {2: "Defender cleaned it", 3: "Defender quarantined it", 4: "Defender removed it", 6: "Defender blocked it",
+            5: "It was allowed to stay on this PC"}
+
+    @staticmethod
+    def _busy(item):
+        return item.get("Status") in (0, 1)
+
+    def _outcome(self, item):
+        """One or two sentences: what Defender did, and whether it ran. Empty when Defender did not say."""
+        status, ran = item.get("Status"), item.get("Ran")
+        if not isinstance(status, int):
+            return ""
+        if self._busy(item):
+            text = "Defender had not finished dealing with it when this was sent"
+        elif status >= 100 or (status != 5 and item.get("Succeeded") is False):
+            text = "Defender could not deal with it: open Windows Security, Protection history"
+        else:
+            text = self.DONE.get(status, "Defender did not say what it did about it")
+        if ran is True:
+            return f" {text}. It ran on this PC, by Defender's record."
+        return f" {text}, and has no record of it running." if ran is False and status in (2, 3, 4, 6) and "could not" not in text else f" {text}."
 
     def scan(self):
         return self._detections() + self._posture() + self._defender_problems() + self._firewall_problems()
@@ -443,16 +508,20 @@ class DefenderSensor(Sensor):
         self.state.put("known_defender_detections", sorted({i["Id"] for i in items} | set(known or [])))
         if known is None:                                  # first look: what Defender already dealt with is history
             return []
+        unfinished = set(self.state.get("unfinished_defender_detections") or [])
+        self.state.put("unfinished_defender_detections",
+                       sorted(i["Id"] for i in items if self._busy(i) and (i["Id"] in unfinished or i["Id"] not in known)))
         findings = []
         for item in items:
-            if item["Id"] in known:
+            finished = item["Id"] in unfinished and not self._busy(item)      # reported while Defender was busy: say how it ended
+            if item["Id"] in known and not finished:
                 continue
-            # Only the file's name, not its folder: the folder often holds the user's name.
-            filename = re.split(r"[\\/]", item.get("Resource") or "")[-1] or "a file"
+            name, words = defender_item(item.get("Resource"))
             threat = item.get("Threat") or "malware"
             findings.append(Finding(
-                url=filename, threat_type="malware-detected", severity=self.SEVERITY.get(item.get("Severity"), "medium"),
-                description=f"Windows Defender detected {threat} in {filename}", key=f"mp:{item['Id']}"))
+                url=name, threat_type="malware-detected", severity=self.SEVERITY.get(item.get("Severity"), "medium"),
+                description=f"Windows Defender detected {threat} in {words}.{self._outcome(item)}",
+                key=f"mp:{item['Id']}" + (":done" if finished else "")))
         return findings
 
     def _posture(self):

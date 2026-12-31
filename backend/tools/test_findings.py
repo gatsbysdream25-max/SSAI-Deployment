@@ -253,6 +253,17 @@ class Api(unittest.TestCase):
             self.assertIn('changed again', j['message'])
         self.assertEqual(len(self.rows()), 1)
 
+    def test_new_malware_comes_back_after_the_last_one_was_dismissed(self):
+        """Two different detections can carry the same program name, for example bash.exe."""
+        f = dict(type='malware-detected', url='bash.exe (command line)', severity='high')
+        t = self.post(**f, description='Trojan A').get_json()['threat']
+        self.assertEqual(self.post(**f, description='Trojan A, removed').get_json()['threat']['description'], 'Trojan A, removed')
+        for status in ('dismissed', 'resolved'):
+            self.c.put(f"/api/threats/{t['id']}", json={'status': status}, headers={'X-API-Key': KEY})
+            j = self.post(**f, description=f'Trojan B after {status}').get_json()
+            self.assertEqual((j.get('realert'), j['threat']['status'], j['threat']['description']), (True, 'active', f'Trojan B after {status}'))
+            self.assertIn('new detection', j['message'])
+
     def test_a_repeat_of_a_blocked_finding_is_counted_not_made_into_a_new_one(self):
         """(2026-11-28) It used to become a NEW active finding for an address that was already blocked."""
         t = self.post(type='malware-url', url='http://203.0.113.50/x').get_json()['threat']

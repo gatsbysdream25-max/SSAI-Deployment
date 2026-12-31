@@ -3,6 +3,7 @@
 code (a Flask test client), so the agent and the hub cannot drift apart without a test failing.
 Run:  swarmsentinel-env/bin/python3 backend/tools/test_windows_agent.py"""
 import datetime
+import json
 import os
 import sys
 import tempfile
@@ -415,6 +416,61 @@ class Defender(unittest.TestCase):
         self.assertEqual([(f.threat_type, f.severity, f.url) for f in found], [('malware-detected', 'high', 'setup.exe')])
         self.assertIn('Trojan:Win32/Bad', found[0].description)
         self.assertNotIn('bob', found[0].description)
+
+    @staticmethod
+    def detection(ident='9', resource='file:_C:\\Users\\bob\\setup.exe', **fields):
+        return json.dumps({'Id': ident, 'Threat': 'Trojan:Win32/Bad', 'Severity': 5, 'Resource': resource, **fields})
+
+    def report(self, *looks):
+        """What the sensor sends for each later look, after a first look that found nothing old."""
+        s = self.sensor(detections=['', *looks])
+        s.scan()
+        return [s.scan() for _ in looks]
+
+    def test_a_flagged_command_names_its_program_and_never_the_command(self):
+        for resource, program in (
+                ('CmdLine:_C:\\Program Files\\Git\\bin\\bash.exe -c "login --password hunter2 http://192.0.2.1/a"', 'bash.exe'),
+                ('CmdLine:_"C:\\Users\\bob\\my tools\\run.exe" /p:hunter2', 'run.exe'),
+                ('CmdLine:_powershell -enc hunter2 C:\\x\\evil.exe', 'powershell'),
+                ('internalcmdline:_C:\\Windows\\System32\\cmd.exe /c net use z: hunter2', 'cmd.exe'),
+                ('CmdLine:_C:\\Users\\bob smith\\tool -p hunter2', 'a program'),
+                ('CmdLine:_C:\\t\\tool -p hunter2 x.exe', 'a program')):
+            (found,), = self.report(self.detection(resource=resource))
+            self.assertIn(f'in a command line run by {program}', found.description, resource)
+            self.assertTrue(found.url.startswith(program), found.url)
+            for secret in ('hunter2', 'bob', '192.0.2.1', 'evil'):
+                self.assertNotIn(secret, found.description + found.url, resource)
+
+    def test_other_kinds_of_item_show_no_address_or_path(self):
+        for resource, name in (('webfile:_C:\\Users\\bob\\a.zip|https://192.0.2.1/a?token=hunter2|pid:4', 'a.zip'),
+                               ('process:_pid:1234,ProcessStart:99', 'a running process'),
+                               ('regkey:_HKCU@S-1-5-21-1\\Software\\Run\\hunter2', 'a registry entry'),
+                               ('amsi:_C:\\Windows\\powershell.exe', 'powershell.exe'), ('', 'a file')):
+            (found,), = self.report(self.detection(resource=resource))
+            self.assertEqual(found.url, name)
+            self.assertNotIn('hunter2', found.description)
+
+    def test_it_says_what_defender_did_and_whether_it_ran(self):
+        for fields, wanted in (
+                ({'Status': 4, 'Ran': False}, ('Defender removed it', 'no record of it running')),
+                ({'Status': 6, 'Ran': False}, ('Defender blocked it', 'no record of it running')),
+                ({'Status': 3, 'Ran': True}, ('Defender quarantined it', 'It ran on this PC')),
+                ({'Status': 5, 'Ran': None}, ('It was allowed to stay',)),
+                ({'Status': 107, 'Ran': False}, ('Defender could not deal with it',)),
+                ({'Status': 4, 'Succeeded': False}, ('Defender could not deal with it',))):
+            (found,), = self.report(self.detection(**fields))
+            for text in wanted:
+                self.assertIn(text, found.description, fields)
+        (found,), = self.report(self.detection())                       # an answer without a status claims nothing
+        self.assertTrue(found.description.endswith('in setup.exe.'), found.description)
+
+    def test_an_unfinished_detection_is_reported_at_once_and_again_when_defender_is_done(self):
+        busy, done = self.detection(Status=1, Ran=False), self.detection(Status=3, Ran=False)
+        first, still, last, after = self.report(busy, busy, done, done)
+        self.assertIn('had not finished', first[0].description)
+        self.assertEqual((still, after), ([], []))
+        self.assertIn('Defender quarantined it', last[0].description)
+        self.assertNotEqual(first[0].key, last[0].key)                  # another key, or the agent would not send it
 
     def test_ransomware_and_asr_protections_off_are_low(self):
         s = self.sensor(posture='{"Active":true,"FolderAccess":0,"AsrRules":0}')

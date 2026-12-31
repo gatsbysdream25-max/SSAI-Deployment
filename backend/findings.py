@@ -91,12 +91,14 @@ def more_severe(new_severity, old_severity) -> bool:
     return _RANK.get(str(new_severity or '').lower(), 0) > _RANK.get(str(old_severity or '').lower(), 0)
 
 
-# Sent only when a watched file differs from last time, so a repeat is a NEW change, not the old one seen again.
-NEW_EVENT_TYPES = frozenset({'file-modification', 'persistence-change'})
+# Sent only when a watched file differs from last time, or when the antivirus finds something new, so a repeat is a NEW event,
+# not the old one seen again.
+NEW_EVENT_TYPES = frozenset({'file-modification', 'persistence-change', 'malware-detected'})
 
 
 def _reopens(threat, new_severity) -> bool:
-    """More severe than what the person decided about, or a new change to a watched file (not a low one, such as our own update).
+    """More severe than what the person decided about, or a new change to a watched file or a new
+    antivirus detection (not a low one, such as our own update).
     Before 2026-12-30 dismissing "app.py changed" after an update also hid any later tampering with it."""
     if more_severe(new_severity, threat.severity):
         return True
