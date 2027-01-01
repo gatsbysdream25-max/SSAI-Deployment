@@ -2933,7 +2933,7 @@ class HostHealthAgent(BaseAgent):
         owner_or_mode = [f for f in fields if f in ('mode', 'owner', 'group')]
         report = None
         only_tighter = owner_or_mode == ['mode'] and not sig[3] & ~old[3]
-        update = self._from_update(p, new_hash) if only_tighter and old_hash and new_hash != old_hash else None
+        update = self._from_update(p, new_hash) if only_tighter and old_hash else None
         if update:
             report = ('low', update + after_downtime)
         elif owner_or_mode:

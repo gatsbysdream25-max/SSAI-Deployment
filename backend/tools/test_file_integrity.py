@@ -199,6 +199,18 @@ class OwnUpdate(Base):
     def test_an_update_that_only_takes_permissions_away_is_low(self):
         self.assertEqual(self.with_modes(0o664, 0o644), ['low'])
 
+    def test_an_update_that_leaves_the_contents_alone_but_takes_permissions_away_is_low(self):
+        os.chmod(self.app, 0o664)
+        a = self.agent([self.app])
+        a._check_files()
+        self.release('v2', 'old code')
+        os.chmod(self.app, 0o644)
+        a._check_files()
+        self.assertEqual([x['severity'] for x in a.sent], ['low'])
+        os.chmod(self.app, 0o600)                                       # no update this time
+        a._check_files()
+        self.assertEqual([x['severity'] for x in a.sent], ['low', 'high'])
+
     def test_an_update_that_adds_a_permission_still_alerts(self):
         for mode in (0o666, 0o755, 0o4644):
             with self.subTest(oct(mode)):
