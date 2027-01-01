@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2027-01-01 (v0.1.21): clearer Defender findings, fewer false alarms
 
 - **Defender findings say what happened** (Windows agent 0.2.4): whether Defender removed, quarantined or blocked the threat or
   could not, and whether it has a record of it running. One reported while Defender was still busy is updated when it is done.
