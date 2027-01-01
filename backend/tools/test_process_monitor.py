@@ -107,6 +107,29 @@ class Added20261115(unittest.TestCase):
         self.assertFalse(F('4242', '1', '/usr/sbin/sshd -D'))
 
 
+class FakeKernelThread(unittest.TestCase):
+    """`ps` prints any process without a command line in brackets, which includes one that is just exiting."""
+    def scan(self, exe):
+        a = R.ProcessMonitorAgent.__new__(R.ProcessMonitorAgent)
+        a.setup()
+        a.sent = []
+        a._submit = lambda **k: a.sent.append(k)
+        a._problem = lambda what, e: self.fail(f'{what}: {e!r}')
+        result = mock.Mock(stdout='  4242  4000 alice  0 [python3.12]\n')
+        with mock.patch.object(R.subprocess, 'run', return_value=result), mock.patch.object(R.os, 'readlink', side_effect=exe):
+            a.scan()
+        return [x['description'] for x in a.sent]
+
+    def test_an_exiting_process_is_not_reported(self):
+        self.assertEqual(self.scan(FileNotFoundError), [])
+
+    def test_a_running_program_in_brackets_is_reported(self):
+        self.assertIn('fake-kernel-thread', self.scan(lambda path: '/tmp/miner')[0])
+
+    def test_one_that_cannot_be_checked_is_reported(self):
+        self.assertIn('fake-kernel-thread', self.scan(PermissionError)[0])
+
+
 class CpuPinnedFromTemp(unittest.TestCase):
     def agent(self):
         a = R.ProcessMonitorAgent.__new__(R.ProcessMonitorAgent)

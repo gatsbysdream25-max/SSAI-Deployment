@@ -1525,6 +1525,18 @@ class ProcessMonitorAgent(BaseAgent):
         name = args.strip()
         return name.startswith('[') and name.endswith(']') and pid != '2' and ppid not in ('0', '2')
 
+    @staticmethod
+    def has_program(pid):
+        """False only when the kernel says this process has no program file: it is exiting, or already gone. `ps` prints such
+        a process in brackets too, so an ordinary one was reported as a fake kernel thread (2026-12-31)."""
+        try:
+            os.readlink(f'/proc/{pid}/exe')
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        except OSError:
+            pass                                      # not allowed to look: keep the alert
+        return True
+
     def setup(self):
         self._flagged = _BoundedSet(10000)
         self._cpu = {}                    # pid -> (cpu seconds, wall time, pinned since or None)
@@ -1566,7 +1578,7 @@ class ProcessMonitorAgent(BaseAgent):
                 pid, ppid, user, cpu, args = bits
                 alive.add(pid)
                 pattern = self.classify(args)
-                if not pattern and self.impersonates_kernel(pid, ppid, args):
+                if not pattern and self.impersonates_kernel(pid, ppid, args) and self.has_program(pid):
                     pattern = 'fake-kernel-thread'
                 if not pattern and self.hidden_temp_by_path(pid, args):
                     pattern = 'hidden-temp-program'
@@ -2903,7 +2915,8 @@ class HostHealthAgent(BaseAgent):
     def _compare(self, p, old, sig, after_downtime=''):
         """Compare one watched file with its baseline and report what matters. Returns True when the baseline changed.
 
-          * mode or owner changed           -> always reported (high)
+          * mode or owner changed           -> always reported (high), except by an update of SwarmSentinel's own app.py that
+                                               only takes permissions away (low)
           * contents changed (SHA-256)      -> reported, high when size and time were put back; an account file is skipped
                                                only when change_evidence proves the change harmless
           * only the time or inode changed  -> silent (`touch`, or a rewrite with identical contents)
@@ -2919,7 +2932,11 @@ class HostHealthAgent(BaseAgent):
         fields = self._changed_fields(old, sig)
         owner_or_mode = [f for f in fields if f in ('mode', 'owner', 'group')]
         report = None
-        if owner_or_mode:
+        only_tighter = owner_or_mode == ['mode'] and not sig[3] & ~old[3]
+        update = self._from_update(p, new_hash) if only_tighter and old_hash and new_hash != old_hash else None
+        if update:
+            report = ('low', update + after_downtime)
+        elif owner_or_mode:
             what = ', '.join(owner_or_mode) + (' and contents' if old_hash and new_hash and old_hash != new_hash else '')
             report = ('high', f'Critical file {p}: {what} changed{after_downtime}')
         elif old_hash and new_hash:

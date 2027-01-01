@@ -187,6 +187,29 @@ class OwnUpdate(Base):
             self.assertEqual([x['severity'] for x in sent], ['low'])
             self.assertIn('v1 to v2', sent[0]['description'])
 
+    def with_modes(self, before, after, **kw):
+        os.chmod(self.app, before)
+        a = self.agent([self.app])
+        a._check_files()
+        self.release('v2', 'new code, longer', **kw)
+        os.chmod(self.app, after)
+        a._check_files()
+        return [x['severity'] for x in a.sent]
+
+    def test_an_update_that_only_takes_permissions_away_is_low(self):
+        self.assertEqual(self.with_modes(0o664, 0o644), ['low'])
+
+    def test_an_update_that_adds_a_permission_still_alerts(self):
+        for mode in (0o666, 0o755, 0o4644):
+            with self.subTest(oct(mode)):
+                self.release('v1', 'old code')
+                if os.path.exists(self.baseline):
+                    os.remove(self.baseline)
+                self.assertEqual(self.with_modes(0o644, mode), ['high'])
+
+    def test_fewer_permissions_do_not_excuse_other_contents(self):
+        self.assertEqual(self.with_modes(0o664, 0o644, shipped='something else'), ['high'])
+
     def test_an_edit_without_an_update_still_alerts(self):
         self.assertEqual([x['severity'] for x in self.after('v1', 'evil code, longer').sent], ['medium'])
 

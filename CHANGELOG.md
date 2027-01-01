@@ -7,6 +7,8 @@
 - **A flagged command no longer reaches the hub.** For a threat in a command line the agent sent the end of the command, which can
   hold a password. It now sends only the program's name, such as bash.exe.
 - A new Defender detection is reported even if an earlier one for the same file or program was dismissed.
+- **Two false alarms are gone.** A program that was just exiting could be reported as a fake kernel thread (high). An update that also
+  took a permission away from SwarmSentinel's own `app.py` was reported as high; it is now recorded as low, like any other update.
 
 ## 2026-12-30 (v0.1.20): a Settings page you can read
 
