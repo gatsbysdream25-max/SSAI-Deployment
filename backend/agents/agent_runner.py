@@ -1756,7 +1756,7 @@ class SocketWatchAgent(BaseAgent):
                 if (port in self.SUSPICIOUS_PORTS or shell or temp) and key not in self._seen:
                     self._seen.add(key)
                     why = ('a command shell should not talk to the internet by itself' if shell else
-                           'the program runs from a temporary folder' if temp else 'a port malware often uses')
+                           'the program runs from a temporary folder' if temp else 'flagged only for its port number, which ordinary programs use too')
                     named = ', '.join(sorted({name for name, _ in owners}))
                     self._submit(
                         url=key,
