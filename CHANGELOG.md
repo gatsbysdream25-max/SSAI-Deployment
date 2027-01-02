@@ -6,6 +6,8 @@
   "Find a setting" box. The Developer view has the same menu, plus links with live counts to each of its own panels.
 - **Easier to read.** The dashboard and the setup page had 8 to 11 pixel text in low-contrast grey; no text is under 12 pixels now and
   every text colour keeps a contrast of at least 4.5:1. Both pages and the menus also fit a phone.
+- **A light theme for every page**, or match this device. It was only in Settings; now the dashboard and the setup page follow it too, and
+  the dashboard's Settings menu has the choice. Dark stays the default.
 - **New: Settings, Exceptions.** See and undo what SwarmSentinel was told to ignore: ignored ports, dismissed findings (reopen them) and
   standing permissions. Ignored ports could be added before, but no page showed them or took them back.
 - In the Developer view the agents, nodes and AI panels moved from the left to the right (under the findings on a smaller screen).

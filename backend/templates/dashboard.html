@@ -8,7 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
+  <script src="/static/ssai-theme.js"></script>
   <link rel="stylesheet" href="/static/ssai-nav.css">
+  <link rel="stylesheet" href="/static/ssai-light.css">
   <style>
     /* Every text colour keeps at least 4.5:1 on every surface, and no text is under 12 px (test_settings_page.py measures both). */
     :root {
@@ -279,7 +281,7 @@
     tr:last-child td { border-bottom: none; }
     tr.new-row { animation: slide-in 0.35s ease; }
     @keyframes slide-in {
-      from { opacity: 0; transform: translateY(-6px); background: #1a2035; }
+      from { opacity: 0; transform: translateY(-6px); background: var(--surface3); }
       to   { opacity: 1; transform: translateY(0); }
     }
 
@@ -302,6 +304,8 @@
     .gear-dropdown a { display: block; padding: 10px 14px; color: var(--text, #c8d8e8); text-decoration: none; font-size: 12px; border-bottom: 1px solid var(--border, #1e2d40); }
     .gear-dropdown a:last-child { border-bottom: none; }
     .gear-dropdown a:hover { background: #1a2332; }
+    .gear-theme { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 12.5px; color: var(--text-muted); border-top: 1px solid var(--border); }
+    .gear-theme select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); }
     .gear-dropdown a.disabled { color: var(--text-muted); cursor: default; }
     .gear-dropdown a.disabled:hover { background: transparent; }
     .threat-actions { display: flex; gap: 4px; }
@@ -705,6 +709,7 @@
         <a href="/settings#models">AI models and keys</a>
         <a href="/settings#machines-add">Add a machine</a>
         <a href="/settings#exceptions">Exceptions</a>
+        <label class="gear-theme">Theme <select data-theme-choice><option value="dark">Dark</option><option value="light">Light</option><option value="system">Match this device</option></select></label>
       </div>
     </div>
   </div>
@@ -732,7 +737,7 @@ function toggleGearMenu(e) {
   e.stopImmediatePropagation();      // the page-wide click that closes the menu is registered after the dispatcher, so this stops it
   setGearMenu(!document.getElementById('gear-dropdown').classList.contains('open'));
 }
-document.addEventListener('click', () => setGearMenu(false));
+document.addEventListener('click', e => { if (!e.target.closest('.gear-theme')) setGearMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMenu(false); });
 </script>
 
@@ -2488,7 +2493,7 @@ function addDefenderEvent(ev) {
   const log = document.getElementById('defender-log');
   if (log.querySelector('.empty-msg')) log.innerHTML = '';
   const sev = ev.severity || 'INFO';
-  const col = sev === 'CRITICAL' ? '#f87171' : sev === 'HIGH' ? '#fb923c' : sev === 'MEDIUM' ? '#fbbf24' : '#94a3b8';
+  const col = sev === 'CRITICAL' ? 'var(--red)' : sev === 'HIGH' ? 'var(--orange)' : sev === 'MEDIUM' ? 'var(--yellow)' : 'var(--text-muted)';
   const div = document.createElement('div');
   div.className = 'def-event';
   div.innerHTML = `

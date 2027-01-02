@@ -1,0 +1,57 @@
+/* The light theme of the dashboard and the setup page. Their own styles are the dark one; ssai-theme.js sets data-scheme.
+   Every dark colour written into those pages needs a partner here (test_themes.py checks that, and the contrast). */
+:root[data-scheme="dark"] { color-scheme: dark; }
+:root[data-scheme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f8; --surface: #ffffff; --surface2: #f0f3f7; --surface3: #e4e9f0; --border: #c6cfda;
+  --panel: #ffffff; --card: #ffffff; --card-bg: #ffffff;
+  --text: #1a2330; --text-muted: #4a5868; --accent: #0b57a4; --accent2: #6d28d9; --cyan: #0b57a4;
+  --green: #0b5a31; --yellow: #6f4600; --orange: #8a3805; --red: #a8211a; --purple: #6b21a8; --critical: #a01818;
+  --scout: #0a5263; --ai: #9d174d; --gh: #0b5a43;
+  --red-bg: #fdeceb; --yellow-bg: #fdf5dd; --green-bg: #e6f5ec;
+}
+
+/* green, blue, grey, red, amber, violet and pink labels */
+:root[data-scheme="light"] :is(.badge-running, .agent-toggle.on, .av-benign, .home-device-badge.on, .badge-gh) { background: #dff3e7; color: #0b5a31; border-color: #8cc9a5; }
+:root[data-scheme="light"] :is(.badge-scanning, .badge-scout, .tag-scout, .av-badge, .sev-LOW, .flt-btn.active, .home-filter-bar button.active) { background: #dcebf9; color: #0b4a8a; border-color: #8fb9e0; }
+:root[data-scheme="light"] :is(.badge-idle, .badge-stopped, .agent-toggle.off, .sev-INFO, .agent-tag, .quiet-badge) { background: #e4e9f0; color: #3f4c5b; border-color: #b4bfcc; }
+:root[data-scheme="light"] :is(.badge-failing, .badge-error, .sev-CRITICAL, .av-malicious) { background: #fbe3e1; color: #951b15; border-color: #e0a09b; }
+:root[data-scheme="light"] :is(.sev-HIGH, .occur-badge) { background: #fdebd8; color: #843504; border-color: #e3b184; }
+:root[data-scheme="light"] :is(.sev-MEDIUM, .av-suspicious, .av-gaveup) { background: #fbf0cf; color: #674100; border-color: #d9bd6f; }
+:root[data-scheme="light"] :is(.badge-collective, .tag-collective) { background: #ece3fb; color: #5b1a94; }
+:root[data-scheme="light"] .badge-ai { background: #fbe2ee; color: #8d1244; }
+/* after the labels: an agent that looks at findings can carry two of these classes, and the more particular one counts */
+:root[data-scheme="light"] .agent-tag.tag-scout { background: #dcebf9; color: #0b4a8a; }
+:root[data-scheme="light"] .agent-tag.tag-collective { background: #ece3fb; color: #5b1a94; }
+
+:root[data-scheme="light"] .hdr-chip.ai { border-color: #dfa3bf; }
+:root[data-scheme="light"] .hdr-chip.gh { border-color: #8cc9a5; }
+:root[data-scheme="light"] .ver-badge.update { color: #6f4600; }
+:root[data-scheme="light"] .ai-mini { border-color: #e6bfd1; }
+:root[data-scheme="light"] .ai-model-row { background: #fdf3f8; }
+:root[data-scheme="light"] #alert-banner { background: #fbe3e1; }
+:root[data-scheme="light"] :is(.alert-detail, .def-name, .idn-err, .idn-listed) { color: #951b15; }
+:root[data-scheme="light"] .gear-dropdown { background: #ffffff; box-shadow: 0 8px 24px rgba(20, 35, 55, .22); }
+:root[data-scheme="light"] .gear-dropdown a:hover { background: #e9edf2; }
+:root[data-scheme="light"] .help-cmd { background: #eef2f6; }
+
+:root[data-scheme="light"] .action-btn { background: #ffffff; border-color: #a9b5c2; color: #33404e; }
+:root[data-scheme="light"] .action-resolve:hover { border-color: #0b5a31; color: #0b5a31; }
+:root[data-scheme="light"] .action-dismiss:hover { border-color: #4a5868; color: #4a5868; }
+:root[data-scheme="light"] .action-block:hover { border-color: #a8211a; color: #a8211a; }
+:root[data-scheme="light"] .action-allow:hover { border-color: #6f4600; color: #6f4600; }
+
+/* text on a filled button or counter */
+:root[data-scheme="light"] :is(.home-btn.primary, .home-nav-btn.active .home-nav-badge, .home-nav-badge.attn, .rem-group-count.attn, .dev-apikey-btn) { color: #ffffff; }
+:root[data-scheme="light"] .home-hero.state-attention { border-color: #e0a09b; }
+:root[data-scheme="light"] .home-hero.state-review { border-color: #d9bd6f; }
+:root[data-scheme="light"] .home-hero.state-clear { border-color: #8cc9a5; }
+
+/* setup page */
+:root[data-scheme="light"] :is(.provider-card.active, .status-badge.active, .activate-btn) { border-color: #8cc9a5; }
+:root[data-scheme="light"] .status-badge.inactive { background: #eef1f5; }
+:root[data-scheme="light"] .get-key-btn:hover { background: #dcebf9; }
+:root[data-scheme="light"] .activate-btn:hover { background: #dff3e7; }
+:root[data-scheme="light"] .provider-card:hover { border-color: #0b57a4; }
+:root[data-scheme="light"] .card-name { color: #1a2330; }
+:root[data-scheme="light"] .cost-credit { color: #6f4600; }

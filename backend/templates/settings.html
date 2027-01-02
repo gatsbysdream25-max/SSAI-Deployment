@@ -5,10 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" href="/static/favicon.ico">
 <title>Settings - SwarmSentinel</title>
-<script nonce="{{ csp_nonce }}">
-  // Before anything is drawn, so the page does not flash in the other theme.
-  try { document.documentElement.dataset.theme = localStorage.getItem('ssai-theme') || 'dark'; } catch (e) { document.documentElement.dataset.theme = 'dark'; }
-</script>
+<script src="/static/ssai-theme.js"></script>
 <link rel="stylesheet" href="/static/ssai-nav.css">
 <style>
   /* Text on every surface keeps a contrast of at least 4.5:1 in both themes (test_settings_page.py measures it). */
@@ -134,7 +131,7 @@
   <nav class="views" aria-label="Pages">
     <a href="/dashboard#home">Home view</a><a href="/dashboard#dev">Developer view</a><a href="/settings" aria-current="page">Settings</a>
   </nav>
-  <label class="hint">Theme <select id="theme" data-on-change="setTheme" data-pass="this">
+  <label class="hint">Theme <select id="theme" data-theme-choice>
     <option value="dark">Dark</option><option value="light">Light</option><option value="system">Match this device</option></select></label>
 </header>
 
@@ -343,12 +340,6 @@ document.getElementById('nav').addEventListener('click', e => {
   const a = e.target.closest('a');
   if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); showSection(); }
 });
-
-function setTheme(el) {
-  document.documentElement.dataset.theme = el.value;
-  try { localStorage.setItem('ssai-theme', el.value); } catch (e) { /* private window: it lasts until the page is closed */ }
-}
-document.getElementById('theme').value = document.documentElement.dataset.theme;
 
 const glance = (what, text) => { document.getElementById('glance-' + what).textContent = text; };
 const pill = (kind, text) => `<span class="pill ${kind}">${escH(text)}</span>`;
@@ -1195,7 +1186,7 @@ loadIgnored();
 loadDismissed();
 loadGrants();
 SSAI.register({ removeIgnored, reopenFinding, revokeGrant, ackAlert, addMachine, pickHubAddress, copyText, autoKeep, autoTerminate, autoUndo, changePassword, clearMicrosoft, clearUpdateToken, deleteNode, engageBreakGlass,
-                loadAutoLog, recheckModel, setTheme, releaseBreakGlass,
+                loadAutoLog, recheckModel, releaseBreakGlass,
                 addVoter, allowVoter, examVoter, removeVoter, suggestVoter, revokeNode, saveMicrosoft, saveModelKey, saveRouting, saveUpdateToken, sendTestAlert, setAutoDry, setAutoHours,
                 setAutoMaster, setAutoStandard, signOut, toggleAgent, toggleAutoAction, toggleConsensusPause, toggleModel });
 loadNodes();
