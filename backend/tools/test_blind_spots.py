@@ -180,6 +180,48 @@ class RealProcesses(unittest.TestCase):
         self.assertIn('network-shell', found[0]['description'])
         self.assertIn(f'127.0.0.1:{server.getsockname()[1]}', found[0]['description'])
 
+    def connection(self):
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.bind(('127.0.0.1', 0))
+        server.listen(1)
+        c = socket.create_connection(server.getsockname())
+        peer, _ = server.accept()
+        self.addCleanup(c.close)
+        self.addCleanup(peer.close)
+        return c, f'127.0.0.1:{server.getsockname()[1]}'
+
+    def relay(self, name='helper', **kw):
+        """A program that gives a shell a terminal and passes everything on, as an upgraded reverse shell does."""
+        path = os.path.join(tempfile.mkdtemp(), 'relay.py')
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), True)
+        with open(path, 'w') as f:
+            f.write("import pty\npty.spawn(['/bin/sh'])\n")
+        return self.start([name, path], executable=sys.executable, **kw)
+
+    def test_a_network_shell_that_was_given_a_terminal(self):
+        c, address = self.connection()
+        found = self.of(self.relay(stdin=c, stdout=c, stderr=c).pid)
+        self.assertEqual(len(found), 1)
+        self.assertIn('network-shell', found[0]['description'])
+        self.assertIn(address, found[0]['description'])
+
+    def test_socat_is_reported_only_with_a_shell_on_its_terminal(self):
+        c, address = self.connection()
+        p = self.relay('socat', stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(c.fileno(),))
+        self.assertIn(address, self.of(p.pid)[0]['description'])
+        with mock.patch.object(R.ProcessMonitorAgent, 'has_shell_child', return_value=False):    # a serial-port bridge
+            self.assertEqual(self.of(p.pid), [])
+
+    def test_terminal_programs_are_not_reported(self):
+        c, _ = self.connection()
+        web = self.relay(stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(c.fileno(),))  # a web terminal, an editor
+        self.assertEqual(self.of(web.pid), [])
+        self.assertEqual(self.of(self.start(['cat'], stdin=c, stdout=c).pid), [])                # a service started per connection
+        ssh = self.relay(stdin=c, stdout=c, stderr=c)
+        self.assertIsNone(R.ProcessMonitorAgent.terminal_relay(ssh.pid, 'sshd: bob', '/usr/sbin/sshd'))
+        self.assertIsNotNone(R.ProcessMonitorAgent.terminal_relay(ssh.pid, 'sshd: bob', '/tmp/sshd'))   # only the real one
+
     def test_an_ordinary_shell_is_not_reported(self):
         a, b = socket.socketpair()                                  # how some programs talk to a shell on this machine
         self.addCleanup(a.close)

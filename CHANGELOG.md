@@ -11,7 +11,8 @@
 - In the Developer view the agents, nodes and AI panels moved from the left to the right (under the findings on a smaller screen).
 - **A finding that changes, gets worse or comes back is judged again.** It used to keep the AI panel's old verdict. A verdict on one
   machine's file or program is no longer reused for another machine.
-- **New signs of an attack on Linux:** a shell whose input and output are a network connection, a program that runs only from memory or
+- **New signs of an attack on Linux:** a shell whose input and output are a network connection (also after it was given a full
+  terminal), a program that runs only from memory or
   was deleted from a temporary folder while running, and a connection to the internet by a shell or by a program in a temporary folder.
 - **Alerts say more.** A changed start-up file is described (for example: downloads something and runs it at once) without sending its
   text. Connection alerts name the program when it can be seen. A connection flagged only for its port number says so.

@@ -1555,7 +1555,7 @@ class ProcessMonitorAgent(BaseAgent):
     def network_shell(cls, pid, args, exe):
         """The remote address when a shell reads its commands from, and writes its answers to, one open network connection: what a
         reverse shell is, however it was started or named. None for every other process. An SSH session is not one: sshd sits
-        between, on a pipe or a terminal. A shell that was given a terminal afterwards is not seen here."""
+        between, on a pipe or a terminal. A shell that was given a terminal afterwards: see terminal_relay()."""
         names = {os.path.basename(exe).lower(), (args.split() or [''])[0].rsplit('/', 1)[-1].lstrip('-').lower()}
         if not names & cls.SHELLS:
             return None
@@ -1563,19 +1563,70 @@ class ProcessMonitorAgent(BaseAgent):
             links = [os.readlink(f'/proc/{pid}/fd/{n}') for n in (0, 1)]
             if links[0] != links[1] or not links[0].startswith('socket:['):
                 return None
-            inode = links[0][8:-1]
-            for table in ('tcp', 'tcp6'):
-                try:
-                    with open(f'/proc/{pid}/net/{table}') as f:
-                        rows = [line.split() for line in f.readlines()[1:]]
-                except FileNotFoundError:
-                    continue                          # no IPv6 here
-                for row in rows:
-                    if len(row) > 9 and row[9] == inode and row[3] == '01':       # 01: established
-                        return cls._kernel_address(row[2])
+            return cls._remote_address(pid, links[:1])
         except (OSError, ValueError):
-            pass                                      # gone, or not allowed to look
+            return None                               # gone, or not allowed to look
+
+    @classmethod
+    def _remote_address(cls, pid, links):
+        """The other end of the first of these sockets ('socket:[123]') that is an open TCP connection, or None."""
+        inodes = {link[8:-1] for link in links if link.startswith('socket:[')}
+        for table in ('tcp', 'tcp6') if inodes else ():
+            try:
+                with open(f'/proc/{pid}/net/{table}') as f:
+                    rows = [line.split() for line in f.readlines()[1:]]
+            except FileNotFoundError:
+                continue                              # no IPv6 here
+            for row in rows:
+                if len(row) > 9 and row[9] in inodes and row[3] == '01':          # 01: established
+                    return cls._kernel_address(row[2])
         return None
+
+    # Programs that hold a terminal for someone on the network as their job, each started with the connection as its input.
+    TERMINAL_SERVERS = re.compile(r'^/usr/(s?bin|lib/openssh|libexec/openssh|lib/ssh)/(sshd|sshd-session|sshd-auth|dropbear)$')
+
+    @staticmethod
+    def has_shell_child(pid):
+        """True when this process started a shell that still runs."""
+        try:
+            with open(f'/proc/{pid}/task/{pid}/children') as f:
+                children = f.read().split()
+        except OSError:
+            return False
+        for child in children:
+            try:
+                with open(f'/proc/{child}/comm') as f:
+                    if f.read().strip() in ProcessMonitorAgent.SHELLS:
+                        return True
+            except OSError:
+                pass
+        return False
+
+    @classmethod
+    def terminal_relay(cls, pid, args, exe):
+        """The remote address when a process passes a terminal it controls on to a network connection: a reverse shell that was
+        upgraded to a full terminal. The shell itself then looks ordinary, so look at the process in between. Web terminals and
+        editors also hold both, but not with the connection as their own input and output. socat never has that; it also joins
+        serial ports to the network, so it needs a shell as well."""
+        if cls.TERMINAL_SERVERS.match(exe.replace(' (deleted)', '')):
+            return None
+        names = {os.path.basename(exe).lower(), (args.split() or [''])[0].rsplit('/', 1)[-1].lower()}
+        try:
+            links = [os.readlink(f'/proc/{pid}/fd/{n}') for n in (0, 1)]
+            direct = links[0] == links[1] and links[0].startswith('socket:[')
+            if not direct and 'socat' not in names:
+                return None
+            held = []
+            for n in os.listdir(f'/proc/{pid}/fd'):
+                try:
+                    held.append(os.readlink(f'/proc/{pid}/fd/{n}'))
+                except FileNotFoundError:
+                    pass                              # closed while we looked
+            if not any(h in ('/dev/ptmx', '/dev/pts/ptmx') for h in held) or not (direct or cls.has_shell_child(pid)):
+                return None
+            return cls._remote_address(pid, links[:1] if direct else held)
+        except (OSError, ValueError):
+            return None                               # gone, or not allowed to look
 
     @classmethod
     def vanished_program(cls, exe):
@@ -1632,7 +1683,7 @@ class ProcessMonitorAgent(BaseAgent):
                     exe = os.readlink(f'/proc/{pid}/exe')
                 except OSError:
                     exe = ''                          # a kernel thread, gone already, or not ours to read
-                remote = self.network_shell(pid, args, exe)
+                remote = self.network_shell(pid, args, exe) or self.terminal_relay(pid, args, exe)
                 if remote:
                     here_only = remote.startswith(('127.', '[::1]'))
                     self._report('network-shell', pid, user, args, f'connected to {remote}', 'high' if here_only else 'critical')
