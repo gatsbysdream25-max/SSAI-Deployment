@@ -8,23 +8,25 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/ssai-nav.css">
   <style>
+    /* Every text colour keeps at least 4.5:1 on every surface, and no text is under 12 px (test_settings_page.py measures both). */
     :root {
       --bg: #0a0c10;
       --surface: #111520;
       --surface2: #161b27;
       --surface3: #1c2234;
-      --border: #1e2535;
+      --border: #2c3650;
       --accent: #00d4ff;
       --accent2: #7c3aed;
       --text: #e2e8f0;
-      --text-muted: #64748b;
+      --text-muted: #a3b2c7;
       --green: #10b981;
       --yellow: #f59e0b;
       --orange: #f97316;
-      --red: #ef4444;
-      --purple: #a855f7;
-      --critical: #dc2626;
+      --red: #f87171;
+      --purple: #c084fc;
+      --critical: #fb6a6a;
       --scout: #06b6d4;
       --ai: #f472b6;
       --gh: #34d399;
@@ -59,7 +61,7 @@
       font-size: 17px;
       letter-spacing: 0.5px;
     }
-    .ver-badge { font-size: 11px; font-weight: 500; color: var(--text-muted); border: 1px solid currentColor; border-radius: 8px;
+    .ver-badge { font-size: 12.5px; font-weight: 500; color: var(--text-muted); border: 1px solid currentColor; border-radius: 8px;
       padding: 1px 7px; margin-left: 4px; text-decoration: none; white-space: nowrap; }
     .ver-badge.update { color: #f0b34a; }
     @media (max-width: 1500px) { .logo .tagline { display: none; } }      /* room for the version and the buttons */
@@ -74,7 +76,7 @@
       display: flex;
       gap: 14px;
       align-items: center;
-      font-size: 11px;
+      font-size: 12.5px;
     }
     .hdr-chip {
       background: var(--surface2);
@@ -82,7 +84,7 @@
       border-radius: 20px;
       padding: 3px 10px;
       display: flex; align-items: center; gap: 5px;
-      font-size: 11px;
+      font-size: 12.5px;
     }
     .hdr-chip.ai  { border-color: #6b2242; color: var(--ai); }
     .hdr-chip.gh  { border-color: #064e3b; color: var(--gh); }
@@ -97,20 +99,47 @@
     .dot.on   { background: var(--green);  box-shadow: 0 0 5px var(--green); }
     .dot.warn { background: var(--yellow); box-shadow: 0 0 5px var(--yellow); }
 
-    /* ── Layout ── */
-    .layout { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 52px); }
-
-    /* ── Sidebar ── */
-    aside {
-      background: var(--surface);
-      border-right: 1px solid var(--border);
-      padding: 16px 14px;
-      display: flex; flex-direction: column; gap: 18px;
-      overflow-y: auto; overflow-x: hidden;
+    /* ── Developer view: menu, findings, and the state of the system (beside the findings on a wide screen, under them otherwise) ── */
+    .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: start; min-height: calc(100vh - 52px); }
+    #dev-nav { position: sticky; top: 52px; grid-row: 1 / span 3; height: calc(100vh - 52px); padding: 14px 10px 24px; background: var(--surface); border-right: 1px solid var(--border); }
+    #dev-screen aside { padding: 0 18px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; align-items: start; min-width: 0; }
+    #dev-screen > #collective-panel { margin: 0 18px 24px; }
+    #dev-screen .part { scroll-margin-top: 66px; }
+    #local-agents summary > span:first-child::before { content: '\25B8\00A0'; color: var(--text-muted); }
+    #local-agents details[open] > summary > span:first-child::before { content: '\25BE\00A0'; }
+    .home-shell { flex: 1; min-width: 0; }
+    @media (min-width: 1500px) {
+      .layout { grid-template-columns: 250px minmax(0, 1fr) 320px; }
+      #dev-screen > #collective-panel { grid-column: 2 / -1; }
+      #dev-screen aside { padding: 18px 18px 24px 0; grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      #dev-screen .side-toggle { top: 8px; margin: 10px 12px 0; width: auto; }
+      #dev-nav { position: static; grid-row: auto; height: auto; border-right: 0; }
+      #dev-screen .part { scroll-margin-top: 66px; }
+      header { position: static; height: auto; flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+      .mode-toggle { margin: 0; }
+      #screenshot-btn { display: none; }
+      .content { padding: 14px 12px; }
+      #dev-screen aside { padding: 0 12px 24px; }
+      #dev-screen > #collective-panel { margin: 0 12px 24px; }
+      #threat-table { min-width: 900px; }
+      #collective-panel .intel-item { flex-wrap: wrap; }
+      #collective-panel .intel-by { min-width: 0; text-align: left; }
+      .panel-hdr { flex-wrap: wrap; gap: 8px; }
+      .filter-bar { flex-wrap: wrap; }
+      .tbl-scroll { overflow-x: auto; }
+      header .ver-badge, header .gear-menu, #conn-dot, #cloud-dot { display: none; }
+      .header-right { gap: 8px; }
+      .home-shell { flex-direction: column; }
+      .home-nav { width: auto; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--border); padding: 8px; }
+      .home-nav-hdr, .home-nav-divider { display: none; }
+      .home-nav-btn { width: auto; }
+      .home-main { padding: 18px 14px 40px; }
     }
     .section-hdr {
-      font-size: 9px; font-weight: 700; letter-spacing: 2px;
-      text-transform: uppercase; color: var(--text-muted);
+      font-size: 14px; font-weight: 600; color: var(--text);
       margin-bottom: 8px;
       display: flex; align-items: center; gap: 6px;
     }
@@ -119,7 +148,7 @@
       color: var(--accent);
       border-radius: 10px;
       padding: 1px 6px;
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 700;
     }
     .section-hdr .count-chip.ai-chip { color: var(--ai); }
@@ -138,31 +167,31 @@
     }
     .agent-card:hover { background: var(--surface3); border-color: var(--accent); }
     .agent-row1 { display: contents; }
-    .agent-name { font-weight: 600; font-size: 11px; min-width: 0; overflow-wrap: anywhere; flex: 0 1 auto; }
-    .agent-badge { font-size: 8px; padding: 2px 6px; border-radius: 8px; font-weight: 700; flex: 0 0 auto; }
+    .agent-name { font-weight: 600; font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; flex: 0 1 auto; }
+    .agent-badge { font-size: 12px; padding: 2px 6px; border-radius: 8px; font-weight: 700; flex: 0 0 auto; }
     .badge-running  { background: #052a14; color: var(--green); }
     .badge-scanning { background: #052533; color: var(--accent); }
     .badge-idle     { background: #1e2535; color: var(--text-muted); }
     .badge-failing  { background: #3a1520; color: var(--red); }
     .badge-error    { background: #3b0606; color: var(--red); }
-    .badge-stopped  { background: #1e2535; color: #475569; }
+    .badge-stopped  { background: #1e2535; color: var(--text-muted); }
     .agent-desc  { display: none; }
     /* On/off switch on an agent card (signed-in admins only) */
-    .agent-toggle { margin-left: 6px; border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; font-size: 8px; font-weight: 700; cursor: pointer; flex: 0 0 auto; background: var(--surface3); color: var(--text-muted); }
+    .agent-toggle { margin-left: 6px; border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 700; cursor: pointer; flex: 0 0 auto; background: var(--surface3); color: var(--text-muted); }
     .agent-toggle.on  { background: #052a14; color: var(--green); border-color: #0b5a2b; }
     .agent-toggle.off { background: #1e2535; color: var(--text-muted); }
     .agent-toggle:hover { border-color: var(--accent); }
     .kiosk .agent-toggle, .readonly .agent-toggle { display: none !important; }
-    .agent-stats { font-size: 9px; color: var(--text-muted); order: 2; flex: 1 1 100%; }          /* its own line under the name */
+    .agent-stats { font-size: 12px; color: var(--text-muted); order: 2; flex: 1 1 100%; }          /* its own line under the name */
     .agent-card .agent-toggle { order: 1; margin-left: auto; }                                     /* switch stays at the right of the first line */
-    .agent-err { order: 3; flex: 1 1 100%; color: var(--red); font-size: 9px; overflow-wrap: anywhere; }
+    .agent-err { order: 3; flex: 1 1 100%; color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
 
     /* Node cards */
     .node-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 6px; }
     .node-row1 { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
     .node-name { font-weight: 600; font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .node-platform { font-size: 9px; color: var(--text-muted); background: var(--surface3); padding: 1px 5px; border-radius: 4px; }
-    .node-meta { font-size: 10px; color: var(--text-muted); }
+    .node-platform { font-size: 12px; color: var(--text-muted); background: var(--surface3); padding: 1px 5px; border-radius: 4px; }
+    .node-meta { font-size: 12px; color: var(--text-muted); }
     .node-active { color: var(--green); } .node-idle { color: var(--text-muted); }
 
     /* AI Swarm mini card */
@@ -172,12 +201,12 @@
       border-radius: 8px;
       padding: 10px 11px;
     }
-    .ai-row { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px; }
+    .ai-row { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
     .ai-val { font-weight: 600; color: var(--ai); }
     .ai-model-list { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
     .ai-model-row {
       display: flex; align-items: center; justify-content: space-between;
-      font-size: 10px;
+      font-size: 12px;
       background: #1a0d15;
       border-radius: 4px;
       padding: 3px 7px;
@@ -188,7 +217,7 @@
 
     /* Defender mini card */
     .def-mini { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 11px; }
-    .def-row { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px; }
+    .def-row { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 3px; }
     .def-val { font-weight: 600; }
     .on { color: var(--green); } .off { color: var(--red); }
 
@@ -196,7 +225,7 @@
     .content { padding: 18px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
 
     /* Summary bar */
-    .summary-bar { display: grid; grid-template-columns: repeat(9, 1fr); gap: 10px; }
+    .summary-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px; }
     .sum-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -205,7 +234,7 @@
       text-align: center;
     }
     .sum-num { font-size: 26px; font-weight: 800; }
-    .sum-label { font-size: 9px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; margin-top: 2px; }
+    .sum-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0; margin-top: 2px; }
     .num-crit { color: var(--critical); }
     .num-high { color: var(--orange); }
     .num-med  { color: var(--yellow); }
@@ -238,15 +267,15 @@
       font-weight: 600; font-size: 13px;
     }
     .panel-title { display: flex; align-items: center; gap: 8px; }
-    .badge-count        { background: var(--accent2); color: #fff; font-size: 10px; padding: 1px 7px; border-radius: 10px; font-weight: 700; }
+    .badge-count        { background: var(--accent2); color: #fff; font-size: 12px; padding: 1px 7px; border-radius: 10px; font-weight: 700; }
     .badge-scout        { background: #075168; color: var(--scout); }
     .badge-collective   { background: #2d1b69; color: var(--purple); }
     .badge-ai           { background: #3d0a24; color: var(--ai); }
     .badge-gh           { background: #0a2e1f; color: var(--gh); }
 
     table { width: 100%; border-collapse: collapse; }
-    th { background: var(--surface2); padding: 7px 11px; text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
-    td { padding: 8px 11px; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: 12px; }
+    th { background: var(--surface2); padding: 7px 11px; text-align: left; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+    td { padding: 8px 11px; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: 13.5px; }
     tr:last-child td { border-bottom: none; }
     tr.new-row { animation: slide-in 0.35s ease; }
     @keyframes slide-in {
@@ -258,34 +287,31 @@
     /* Header text buttons (Settings, Sign out): readable labels that never squeeze into a 26px icon box or get pushed off the
        right edge. The Settings menu was hard to reach in the far top-right corner (2026-11-16 report from a v0.1.8 install),
        so it now has a visible label, and the same pages are also linked from the side navigation of both views. */
-    .hdr-btn { background: transparent; border: 1px solid var(--border, #1e2d40); color: var(--text-muted, #5a7080); border-radius: 6px;
-               height: 28px; padding: 0 10px; font: inherit; font-size: 11.5px; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+    .hdr-btn { background: transparent; border: 1px solid var(--border, #1e2d40); color: var(--text-muted); border-radius: 6px;
+               height: 28px; padding: 0 10px; font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
     .hdr-btn:hover, .hdr-btn[aria-expanded="true"] { color: var(--accent, #00d4ff); border-color: var(--accent, #00d4ff); }
     .header-right > * { flex-shrink: 0; }
     @media (max-width: 1240px) { #clock { display: none; } }
     @media (max-width: 1080px) { #conn-label, #cloud-label { display: none; } .header-center { display: none; } }
-    .side-settings { display: flex; align-items: center; gap: 6px; margin: 10px 14px; padding: 7px 10px; border: 1px solid var(--border, #1e2d40);
-                     border-radius: 6px; color: var(--text-muted, #5a7080); text-decoration: none; font-size: 12px; }
-    .side-settings:hover { color: var(--accent, #00d4ff); border-color: var(--accent, #00d4ff); }
     .signin-link { color: var(--accent, #00ff88); font-size: 12px; font-weight: 700; text-decoration: none; border: 1px solid var(--accent, #00ff88); border-radius: 6px; padding: 5px 10px; }
     .signin-link:hover { filter: brightness(1.15); }
-    .gear-btn { background: transparent; border: 1px solid var(--border, #1e2d40); color: var(--text-muted, #5a7080); border-radius: 4px; width: 26px; height: 26px; font-size: 14px; cursor: pointer; }
+    .gear-btn { background: transparent; border: 1px solid var(--border, #1e2d40); color: var(--text-muted); border-radius: 4px; width: 26px; height: 26px; font-size: 14px; cursor: pointer; }
     .gear-btn:hover { color: var(--accent, #00d4ff); border-color: var(--accent, #00d4ff); }
     .gear-dropdown { display: none; position: absolute; right: 0; top: 32px; background: #111927; border: 1px solid var(--border, #1e2d40); border-radius: 6px; min-width: 200px; box-shadow: 0 8px 24px rgba(0,0,0,.5); z-index: 100; overflow: hidden; }
     .gear-dropdown.open { display: block; }
     .gear-dropdown a { display: block; padding: 10px 14px; color: var(--text, #c8d8e8); text-decoration: none; font-size: 12px; border-bottom: 1px solid var(--border, #1e2d40); }
     .gear-dropdown a:last-child { border-bottom: none; }
     .gear-dropdown a:hover { background: #1a2332; }
-    .gear-dropdown a.disabled { color: var(--text-muted, #5a7080); cursor: default; }
+    .gear-dropdown a.disabled { color: var(--text-muted); cursor: default; }
     .gear-dropdown a.disabled:hover { background: transparent; }
     .threat-actions { display: flex; gap: 4px; }
-    .action-btn { border: 1px solid #333; background: #1a1a1a; color: #ccc; border-radius: 4px; width: 22px; height: 22px; font-size: 11px; cursor: pointer; line-height: 1; }
+    .action-btn { border: 1px solid #333; background: #1a1a1a; color: #ccc; border-radius: 4px; width: 22px; height: 22px; font-size: 12.5px; cursor: pointer; line-height: 1; }
     .action-btn:hover { filter: brightness(1.4); }
     .action-resolve:hover { border-color: #22c55e; color: #22c55e; }
     .action-dismiss:hover { border-color: #94a3b8; color: #94a3b8; }
     .action-block:hover { border-color: #ef4444; color: #ef4444; }
     .action-allow:hover { border-color: #f59e0b; color: #f59e0b; }
-    .sev-pill { display: inline-block; padding: 1px 7px; border-radius: 20px; font-size: 9px; font-weight: 800; text-transform: uppercase; }
+    .sev-pill { display: inline-block; padding: 1px 7px; border-radius: 20px; font-size: 12px; font-weight: 800; text-transform: uppercase; }
     .sev-CRITICAL { background: #3b0606; color: #f87171; border: 1px solid #991b1b; }
     .sev-HIGH     { background: #2d1500; color: #fb923c; border: 1px solid #9a3412; }
     .sev-MEDIUM   { background: #2d2200; color: #fbbf24; border: 1px solid #92400e; }
@@ -294,13 +320,13 @@
 
     .ai-verdict-pill {
       display: inline-block;
-      padding: 1px 5px; border-radius: 10px; font-size: 9px; font-weight: 700;
+      padding: 1px 5px; border-radius: 10px; font-size: 12px; font-weight: 700;
       cursor: help;
     }
     #ssai-tip {
       position: fixed; z-index: 9999; display: none; max-width: min(380px, calc(100vw - 24px));
       background: #0b1220; color: #e2e8f0; border: 1px solid var(--border); border-radius: 8px;
-      padding: 8px 10px; font-size: 11px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+      padding: 8px 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
       box-shadow: 0 6px 24px rgba(0,0,0,.5); pointer-events: none;
     }
     .av-malicious  { background: #3b0616; color: #f9a8d4; border: 1px solid #881337; }
@@ -308,24 +334,24 @@
     .av-benign     { background: #052a14; color: #6ee7b7; border: 1px solid #065f46; }
     .av-gaveup     { background: #26221a; color: #fbbf24; border: 1px dashed #a16207; }
 
-    .agent-tag   { font-size: 9px; padding: 1px 5px; border-radius: 4px; background: #1e2535; color: var(--text-muted); font-weight: 700; }
+    .agent-tag   { font-size: 12px; padding: 1px 5px; border-radius: 4px; background: #1e2535; color: var(--text-muted); font-weight: 700; }
     .tag-scout   { background: #042d38; color: var(--scout); }
     .tag-collective { background: #1e1040; color: var(--purple); }
-    .av-badge    { font-size: 9px; padding: 1px 4px; border-radius: 3px; background: #052533; color: var(--accent); font-weight: 700; margin-left: 3px; }
-    .occur-badge { font-size: 9px; padding: 1px 5px; border-radius: 10px; background: #2a1a05; color: #ffb74d; font-weight: 700; margin-left: 5px; }
-    .quiet-badge { font-size: 9px; padding: 1px 5px; border-radius: 10px; background: #1d2330; color: #9aa7bd; font-weight: 700; margin-left: 5px; }
-    .src-text    { color: var(--text-muted); font-size: 11px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .av-badge    { font-size: 12px; padding: 1px 4px; border-radius: 3px; background: #052533; color: var(--accent); font-weight: 700; margin-left: 3px; }
+    .occur-badge { font-size: 12px; padding: 1px 5px; border-radius: 10px; background: #2a1a05; color: #ffb74d; font-weight: 700; margin-left: 5px; }
+    .quiet-badge { font-size: 12px; padding: 1px 5px; border-radius: 10px; background: #1d2330; color: #9aa7bd; font-weight: 700; margin-left: 5px; }
+    .src-text    { color: var(--text-muted); font-size: 12.5px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .src-text .dev-name { display: block; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-    .src-text .src-sub  { font-size: 10.5px; }
-    .masked-tag { margin-left: 4px; padding: 0 5px; font: inherit; font-size: 9px; font-weight: 700; letter-spacing: .05em; cursor: pointer;
+    .src-text .src-sub  { font-size: 12px; }
+    .masked-tag { margin-left: 4px; padding: 0 5px; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .05em; cursor: pointer;
                   color: var(--text-muted); background: transparent; border: 1px dashed var(--border); border-radius: 3px; }
     .masked-tag:hover { color: var(--accent); border-color: var(--accent); }
-    .help-link { display: block; margin-top: 3px; padding: 0; background: none; border: 0; font: inherit; font-size: 10.5px;
+    .help-link { display: block; margin-top: 3px; padding: 0; background: none; border: 0; font: inherit; font-size: 12px;
                  color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
     .help-cause { border-top: 1px solid var(--border, #1e2d40); padding: 8px 0; }
     .help-cause p { margin: 4px 0; }
     .help-cmd { background: #0b111b; border: 1px solid var(--border, #1e2d40); border-radius: 5px; padding: 6px 8px; margin: 4px 0;
-                font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }    .time-text   { color: var(--text-muted); font-size: 10px; white-space: nowrap; }
+                font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }    .time-text   { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 
     .tbl-scroll { max-height: 400px; overflow-y: auto; }
     .tbl-scroll::-webkit-scrollbar { width: 4px; }
@@ -335,7 +361,7 @@
     .flt-btn {
       background: var(--surface2); border: 1px solid var(--border);
       color: var(--text-muted); padding: 3px 10px;
-      border-radius: 20px; font-size: 10px; cursor: pointer;
+      border-radius: 20px; font-size: 12px; cursor: pointer;
       transition: all 0.15s;
     }
     .flt-btn:hover, .flt-btn.active { border-color: var(--accent); color: var(--accent); }
@@ -344,21 +370,21 @@
     /* Collective intel panel */
     .intel-item { padding: 7px 14px; border-bottom: 1px solid var(--border); display: flex; gap: 10px; align-items: baseline; }
     .intel-item:last-child { border-bottom: none; }
-    .intel-src  { color: var(--text-muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-    .intel-type { font-size: 10px; font-weight: 700; color: var(--purple); min-width: 80px; }
-    .intel-by   { font-size: 10px; color: #475569; }
+    .intel-src  { color: var(--text-muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+    .intel-type { font-size: 12px; font-weight: 700; color: var(--purple); min-width: 80px; }
+    .intel-by   { font-size: 12px; color: var(--text-muted); }
 
     /* GitHub threat DB panel */
     .gh-stats { padding: 10px 14px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; border-bottom: 1px solid var(--border); }
     .gh-stat { text-align: center; }
     .gh-num  { font-size: 20px; font-weight: 800; color: var(--gh); }
-    .gh-lbl  { font-size: 9px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; }
+    .gh-lbl  { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0; }
     .gh-recent { max-height: 120px; overflow-y: auto; word-break: break-word; }
     #collective-panel .intel-item { padding: 8px 18px; font-size: 12px; }
     #collective-panel .intel-by { min-width: 220px; text-align: right; }
-    .gh-item { padding: 5px 14px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: center; font-size: 11px; }
+    .gh-item { padding: 5px 14px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
     .gh-item:last-child { border-bottom: none; }
-    .gh-sev  { font-size: 9px; font-weight: 700; color: var(--gh); }
+    .gh-sev  { font-size: 12px; font-weight: 700; color: var(--gh); }
     .gh-title { color: var(--text-muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     /* Defender event log */
@@ -392,7 +418,7 @@
     }
     .mode-toggle button {
       appearance: none; border: none; background: transparent;
-      color: var(--text-muted); font: inherit; font-size: 11.5px; font-weight: 600;
+      color: var(--text-muted); font: inherit; font-size: 12.5px; font-weight: 600;
       padding: 6px 12px; border-radius: 6px; cursor: pointer;
     }
     .mode-toggle button.active { background: var(--surface3); color: var(--text); }
@@ -409,14 +435,14 @@
       display: flex; flex-direction: column; gap: 3px;
     }
     .home-nav-hdr {
-      font-family: var(--display); font-size: 10px; font-weight: 700; color: var(--text-muted);
+      font-family: var(--display); font-size: 12px; font-weight: 700; color: var(--text-muted);
       text-transform: uppercase; letter-spacing: .08em; padding: 4px 10px 10px;
     }
     .home-nav-btn {
       display: flex; align-items: center; gap: 10px; width: 100%;
       background: transparent; border: none; border-radius: 8px;
-      padding: 9px 10px; font: inherit; font-size: 13px; font-weight: 600;
-      color: var(--text-muted); cursor: pointer; text-align: left;
+      padding: 9px 10px; font: inherit; font-size: 15px; font-weight: 600;
+      color: var(--text); cursor: pointer; text-align: left;
       border-left: 3px solid transparent;
     }
     a.home-nav-btn { text-decoration: none; box-sizing: border-box; }
@@ -429,7 +455,7 @@
     }
     .home-nav-badge {
       background: var(--surface3); color: var(--text-muted);
-      font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 10px;
+      font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: 10px;
     }
     .home-nav-btn.active .home-nav-badge { background: var(--accent); color: #04222a; }
     .home-nav-badge.attn { background: var(--red); color: #2c0a0a; }
@@ -450,7 +476,7 @@
     }
     .home-qstat:hover { border-color: var(--accent); background: var(--surface2); }
     .home-qstat-num { font-family: var(--display); font-size: 26px; font-weight: 800; }
-    .home-qstat-lbl { font-size: 11.5px; color: var(--text-muted); }
+    .home-qstat-lbl { font-size: 12.5px; color: var(--text-muted); }
     .home-qstat.attn .home-qstat-num  { color: var(--red); }
     .home-qstat.review .home-qstat-num { color: var(--yellow); }
     .home-qstat.ok .home-qstat-num    { color: var(--green); }
@@ -465,7 +491,7 @@
     .home-hero.state-review    { background: var(--yellow-bg); border-color: #5c4a1a; }
     .home-hero.state-clear     { background: var(--green-bg); border-color: #1f5c46; }
     .home-hero-eyebrow {
-      font-family: var(--display); font-weight: 700; font-size: 11px;
+      font-family: var(--display); font-weight: 700; font-size: 12.5px;
       text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px;
     }
     .home-hero.state-attention .home-hero-eyebrow { color: var(--red); }
@@ -497,7 +523,7 @@
     .home-tcard-body { flex: 1; min-width: 0; }
     .home-tcard-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
     .home-tcard-title { font-family: var(--display); font-weight: 700; font-size: 14.5px; }
-    .home-tcard-when { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; flex-shrink: 0; }
+    .home-tcard-when { font-size: 12.5px; color: var(--text-muted); white-space: nowrap; flex-shrink: 0; }
     .home-tcard-desc { font-size: 13px; color: var(--text-muted); line-height: 1.5; margin: 4px 0 12px; max-width: 58ch; }
     .home-tcard-ai { font-size: 12px; line-height: 1.5; margin: -4px 0 12px; padding: 6px 10px; border-radius: 8px;
                      background: var(--surface2); border-left: 3px solid var(--text-muted); max-width: 70ch; }
@@ -515,23 +541,23 @@
     .home-btn.primary { background: var(--accent); border-color: var(--accent); color: #04222a; }
     .home-btn.primary:hover { filter: brightness(1.06); }
     .home-btn-text {
-      font: inherit; font-size: 11.5px; font-weight: 600; color: var(--text-muted);
+      font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text-muted);
       background: none; border: none; cursor: pointer; padding: 6px 4px; margin-left: auto;
     }
     .home-btn-text:hover { color: var(--text); }
     .home-tcard-tech {
       display: none; margin-top: 11px; padding-top: 11px; border-top: 1px dashed var(--border);
-      font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-muted); line-height: 1.9;
+      font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: var(--text-muted); line-height: 1.9;
     }
     .home-tcard-tech.open { display: block; }
     .home-tcard-tech b { color: var(--text); font-weight: 600; }
-    .home-footnote { text-align: center; font-size: 11.5px; color: var(--text-muted); margin-top: 22px; }
+    .home-footnote { text-align: center; font-size: 12.5px; color: var(--text-muted); margin-top: 22px; }
 
     /* Findings toolbar (tab-local filter chips) */
     .home-filter-bar { display: flex; gap: 6px; margin-bottom: 16px; }
     .home-filter-bar button {
       background: var(--surface2); border: 1px solid var(--border); color: var(--text-muted);
-      padding: 5px 12px; border-radius: 20px; font-size: 11px; font-weight: 600; cursor: pointer;
+      padding: 5px 12px; border-radius: 20px; font-size: 12.5px; font-weight: 600; cursor: pointer;
     }
     .home-filter-bar button:hover, .home-filter-bar button.active { border-color: var(--accent); color: var(--accent); }
     .home-filter-bar button.active { background: #051a20; }
@@ -548,19 +574,19 @@
     }
     .home-ai-info { flex: 1; min-width: 0; }
     .home-ai-name { font-family: var(--display); font-weight: 700; font-size: 14px; text-transform: capitalize; }
-    .home-ai-model { font-size: 11.5px; color: var(--text-muted); }
-    .home-ai-status { font-size: 11px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .home-ai-model { font-size: 12.5px; color: var(--text-muted); }
+    .home-ai-status { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .home-ai-status .dot { width: 7px; height: 7px; border-radius: 50%; }
     .home-ai-status.live    { color: var(--green); } .home-ai-status.live .dot    { background: var(--green); box-shadow: 0 0 5px var(--green); }
     .home-ai-status.idle    { color: var(--text-muted); } .home-ai-status.idle .dot { background: var(--text-muted); }
-    .home-ai-caret { color: var(--text-muted); font-size: 11px; transition: transform .15s; flex-shrink: 0; }
+    .home-ai-caret { color: var(--text-muted); font-size: 12.5px; transition: transform .15s; flex-shrink: 0; }
     .home-ai-card.open .home-ai-caret { transform: rotate(90deg); }
     .home-ai-body { display: none; padding: 0 16px 15px; border-top: 1px solid var(--border); }
     .home-ai-card.open .home-ai-body { display: block; }
     .home-ai-activity { padding-top: 12px; display: flex; flex-direction: column; gap: 7px; }
     .home-ai-activity-row { display: flex; gap: 8px; font-size: 12px; align-items: baseline; }
-    .home-ai-activity-time { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
-    .home-ai-activity-verdict { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; }
+    .home-ai-activity-time { color: var(--text-muted); font-size: 12.5px; white-space: nowrap; }
+    .home-ai-activity-verdict { font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 8px; }
     .home-ai-empty { color: var(--text-muted); font-size: 12px; padding-top: 12px; }
 
     /* Devices tab */
@@ -573,8 +599,8 @@
     .home-device-icon { font-size: 18px; width: 26px; text-align: center; flex-shrink: 0; }
     .home-device-info { flex: 1; min-width: 0; }
     .home-device-name { font-weight: 700; font-size: 13px; }
-    .home-device-desc { font-size: 11.5px; color: var(--text-muted); margin-top: 1px; }
-    .home-device-badge { font-size: 10px; font-weight: 700; padding: 2px 9px; border-radius: 10px; flex-shrink: 0; }
+    .home-device-desc { font-size: 12.5px; color: var(--text-muted); margin-top: 1px; }
+    .home-device-badge { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 10px; flex-shrink: 0; }
     .home-device-badge.on  { background: #052a14; color: var(--green); }
     .home-device-badge.off { background: var(--surface2); color: var(--text-muted); }
 
@@ -583,7 +609,7 @@
     .rem-group { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
     .rem-group-hdr { display: flex; align-items: baseline; gap: 10px; margin-bottom: 2px; }
     .rem-group-title { font-family: var(--display); font-weight: 800; font-size: 15px; }
-    .rem-group-count { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: var(--surface3); color: var(--text-muted); }
+    .rem-group-count { font-size: 12.5px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: var(--surface3); color: var(--text-muted); }
     .rem-group-count.attn { background: var(--red); color: #2c0a0a; }
     .rem-group-sub { color: var(--text-muted); font-size: 12px; margin-bottom: 8px; }
     .rem-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--border); }
@@ -592,9 +618,9 @@
     .rem-what { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
     .rem-status { font-size: 12px; margin-top: 2px; }
     .rem-status.good { color: var(--green); } .rem-status.warn { color: var(--yellow); } .rem-status.bad { color: var(--red); }
-    .rem-meta { font-size: 11px; color: var(--text-muted); margin-top: 2px; overflow-wrap: anywhere; }
+    .rem-meta { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; overflow-wrap: anywhere; }
     .rem-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
-    .rem-time { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+    .rem-time { font-size: 12.5px; color: var(--text-muted); white-space: nowrap; }
     .rem-btn { border: 1px solid var(--border); background: var(--surface2); color: var(--text); border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
     .rem-btn:hover { border-color: var(--accent); color: var(--accent); }
     .rem-btn.go { border-color: var(--green); color: var(--green); }
@@ -604,7 +630,7 @@
     .home-activity-item:last-child { border-bottom: none; }
     .home-activity-icon { font-size: 15px; width: 24px; text-align: center; flex-shrink: 0; }
     .home-activity-text { flex: 1; font-size: 13px; }
-    .home-activity-time { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+    .home-activity-time { font-size: 12.5px; color: var(--text-muted); white-space: nowrap; }
 
     /* "Get more from Home view" — surfaces API key setup without hiding it */
     .home-upsell {
@@ -618,22 +644,22 @@
     .dev-apikey-btn {
       display: flex; align-items: center; gap: 6px;
       background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #04121a;
-      border: none; border-radius: 20px; padding: 6px 14px; font: inherit; font-size: 11.5px; font-weight: 700;
+      border: none; border-radius: 20px; padding: 6px 14px; font: inherit; font-size: 12.5px; font-weight: 700;
       cursor: pointer; text-decoration: none; white-space: nowrap;
     }
     .dev-apikey-btn:hover { filter: brightness(1.08); }
     /* Read-only display: no settings, API-key entry, threat submission, or row actions */
-    .kiosk .gear-menu, .kiosk .side-settings, .kiosk a.home-nav-btn[href="/settings"], .readonly #screenshot-btn, .readonly .dev-apikey-btn, .readonly .home-upsell, .readonly .action-btn, .readonly .identify-btn { display: none !important; }
+    .kiosk .gear-menu, .kiosk a.home-nav-btn[href="/settings"], .readonly #screenshot-btn, .readonly .dev-apikey-btn, .readonly .home-upsell, .readonly .action-btn, .readonly .identify-btn { display: none !important; }
     #identify-modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; }
     .idn-box { position: relative; background: var(--card, #111a27); color: var(--text, #c8d8e8); border: 1px solid var(--border, #1e2d40); border-radius: 10px; max-width: 640px; width: 100%; max-height: 88vh; overflow: auto; padding: 18px 20px; font-size: 13px; }
     .idn-box h3 { margin: 0 24px 6px 0; font-size: 16px; word-break: break-all; }
-    .idn-box h4 { margin: 14px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted, #7c8da3); }
+    .idn-box h4 { margin: 14px 0 4px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
     .idn-x { position: absolute; top: 10px; right: 12px; background: none; border: 0; color: inherit; font-size: 16px; cursor: pointer; }
     .idn-head { margin: 0 0 8px; font-size: 14px; }
     .idn-box table { width: 100%; border-collapse: collapse; }
-    .idn-box th { text-align: left; font-weight: 600; color: var(--text-muted, #7c8da3); padding: 3px 12px 3px 0; white-space: nowrap; vertical-align: top; width: 1%; }
+    .idn-box th { text-align: left; font-weight: 600; color: var(--text-muted); padding: 3px 12px 3px 0; white-space: nowrap; vertical-align: top; width: 1%; }
     .idn-box td { padding: 3px 0; word-break: break-word; }
-    .idn-note { color: var(--text-muted, #7c8da3); font-size: 12px; }
+    .idn-note { color: var(--text-muted); font-size: 12px; }
     .idn-err { color: #ef4444; }
     .idn-listed { color: #ef4444; font-weight: 700; }
     .idn-btn { margin-top: 12px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border, #1e2d40); background: transparent; color: inherit; cursor: pointer; }
@@ -651,7 +677,7 @@
     <div class="logo-icon">🛡</div>
     SwarmSentinel
     <{% if signed_in %}a href="/settings#version-line"{% else %}span{% endif %} id="hub-version" class="ver-badge" title="This hub runs SwarmSentinel {{ version }} (build {{ build }})">{{ version }}</{% if signed_in %}a{% else %}span{% endif %}>
-    <span class="tagline" style="font-size:11px;font-weight:400;color:var(--text-muted);margin-left:4px;">Unified Command Center</span>
+    <span class="tagline" style="font-size:12.5px;font-weight:400;color:var(--text-muted);margin-left:4px;">Unified Command Center</span>
   </div>
 
   <div class="header-center">
@@ -675,8 +701,10 @@
       <button class="hdr-btn" id="gear-btn" data-on-click="toggleGearMenu" data-pass="event" title="Settings"
               aria-haspopup="true" aria-expanded="false" aria-controls="gear-dropdown">⚙ Settings</button>
       <div class="gear-dropdown" id="gear-dropdown">
-        <a href="/settings">🤖 Agents, AI models &amp; keys</a>
-        <a href="/setup">🔑 API Keys / Providers</a>
+        <a href="/settings">All settings</a>
+        <a href="/settings#models">AI models and keys</a>
+        <a href="/settings#machines-add">Add a machine</a>
+        <a href="/settings#exceptions">Exceptions</a>
       </div>
     </div>
   </div>
@@ -694,6 +722,7 @@ fetch('/api/status/update').then(r => r.ok ? r.json() : null).then(u => {
 }).catch(() => {});
 </script>{% endif %}
 <script src="/static/ssai-help.js"></script>
+<script src="/static/ssai-nav.js"></script>
 <script nonce="{{ csp_nonce }}">
 function setGearMenu(open) {
   document.getElementById('gear-dropdown').classList.toggle('open', open);
@@ -807,8 +836,8 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
         <div class="home-tab-sub">Each AI SwarmSentinel can call on to double-check a finding, and what it's actually been doing.</div>
         <div class="home-ai-list" id="home-ai-list"></div>
         <div class="home-upsell">
-          <div class="home-upsell-text">Home view only shows AI providers you've already connected. <b>Add more (or your own API keys)</b> in Developer view to get more opinions on every finding.</div>
-          <a href="/setup" class="dev-apikey-btn">🔑 Add an AI provider</a>
+          <div class="home-upsell-text">Home view only shows AI providers you've already connected. <b>Add more (or your own API keys)</b> to get more opinions on every finding.</div>
+          <a href="/settings#models" class="dev-apikey-btn">🔑 Add an AI provider</a>
         </div>
       </section>
 
@@ -827,84 +856,35 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
 
 <div class="layout screen" id="dev-screen">
 
-  <!-- ═══════════════════ SIDEBAR ═══════════════════ -->
-  <aside>
-
-    <!-- THIS MACHINE — local agents -->
-    <div>
-      <div class="section-hdr">🖥 This Machine <span class="count-chip" id="local-agent-count">0</span></div>
-      <div id="local-agents"></div>
-    </div>
-
-    <!-- NETWORK NODES -->
-    <div>
-      <div class="section-hdr">🌐 Network Nodes <span class="count-chip" id="node-count">0</span></div>
-      <div id="node-list"><div class="empty-msg" style="padding:12px 0;">Fetching nodes…</div></div>
-    </div>
-
-    <!-- AI SWARM -->
-    <div>
-      <div class="section-hdr">🤖 AI Swarm <span class="count-chip ai-chip" id="ai-sidebar-count">0</span></div>
-      <div class="ai-mini">
-        <div class="ai-row"><span>Global AIs</span><span class="ai-val" id="ai-global-count">—</span></div>
-        <div class="ai-row"><span>Nodes w/ AI</span><span class="ai-val" id="ai-nodes-count">—</span></div>
-        <div class="ai-model-list" id="ai-model-list">
-          <div style="font-size:10px;color:var(--text-muted);text-align:center;padding:4px">Detecting providers…</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- GITHUB THREAT DB -->
-    <div>
-      <div class="section-hdr">⬆ GitHub Push <span class="count-chip" id="gh-badge">0</span></div>
-      <div class="panel">
-        <div class="gh-stats">
-          <div class="gh-stat"><div class="gh-num" id="gh-total">0</div><div class="gh-lbl">Committed</div></div>
-          <div class="gh-stat"><div class="gh-num" id="gh-pending">0</div><div class="gh-lbl">Pending</div></div>
-          <div class="gh-stat"><div class="gh-num" id="gh-last-lbl" style="font-size:12px;padding-top:4px">—</div><div class="gh-lbl">Last Push</div></div>
-        </div>
-        <div id="gh-check" style="padding:2px 14px;font-size:10px;color:var(--text-muted)"></div>
-        <div class="gh-recent" id="gh-recent">
-          <div class="empty-msg" style="padding:12px">Waiting for first commit…</div>
-        </div>
-        <div style="padding:6px 14px;text-align:right"><a href="https://github.com/gatsbysdream25-max/SwarmSentinel/tree/main/threats" target="_blank" rel="noopener" style="font-size:10px;color:var(--gh);text-decoration:none;">view repo ↗</a></div>
-      </div>
-    </div>
-
-    <!-- WINDOWS DEFENDER (hidden until a host actually reports Defender status) -->
-    <div id="defender-section" style="display:none">
-      <div class="section-hdr">🛡 Windows Defender</div>
-      <div class="def-mini">
-        <div class="def-row"><span>Status</span><span class="def-val" id="def-enabled">—</span></div>
-        <div class="def-row"><span>Real-Time</span><span class="def-val" id="def-realtime">—</span></div>
-        <div class="def-row"><span>Signatures</span><span class="def-val" id="def-sigver" style="font-size:10px">—</span></div>
-        <div class="def-row"><span>VirusTotal</span><span class="def-val" id="def-vt">—</span></div>
-      </div>
-      <div class="section-hdr" style="margin-top:10px">Events</div>
-      <div id="defender-log">
-        <div class="empty-msg">Awaiting Defender events…</div>
-      </div>
-    </div>
-
-    <a href="/settings" class="side-settings">⚙ Settings (agents, AI models, keys)</a>
-  </aside>
+  <button type="button" class="side-toggle" aria-expanded="false" aria-controls="dev-nav"><span>Menu</span></button>
+  <nav class="side-menu" id="dev-nav" aria-label="Developer view">
+    <div class="side-hdr">Findings</div>
+    <a class="side-top" href="#dev-summary">Summary</a>
+    <a class="side-top" href="#remediation-panel" data-with="remediation-panel">Waiting for approval <span class="side-count" data-count-of="remediation-badge">0</span></a>
+    <a class="side-top" href="#dev-feed">Threat feed <span class="side-count" data-count-of="threat-badge">0</span></a>
+    <a class="side-top" href="#collective-panel">Collective intelligence <span class="side-count" data-count-of="collective-badge">0</span></a>
+    <div class="side-hdr">System</div>
+    <a class="side-top" href="#dev-machine">Agents by machine <span class="side-count" data-count-of="local-agent-count">0</span></a>
+    <a class="side-top" href="#dev-nodes">Network nodes <span class="side-count" data-count-of="node-count">0</span></a>
+    <a class="side-top" href="#dev-ai">AI swarm <span class="side-count" data-count-of="ai-sidebar-count">0</span></a>
+    <a class="side-top" href="#dev-github">GitHub push <span class="side-count" data-count-of="gh-badge">0</span></a>
+    <a class="side-top" href="#defender-section" data-with="defender-section">Windows Defender</a>
+    {% if signed_in %}<div class="side-hdr">Settings</div>
+    {% set settings_base = '/settings' %}{% include '_settings_menu.html' %}{% endif %}
+  </nav>
 
   <!-- ═══════════════════ MAIN CONTENT ═══════════════════ -->
   <div class="content">
 
-    <div style="display:flex;justify-content:flex-end;">
-      <a href="/setup" class="dev-apikey-btn">🔑 Manage API Keys &amp; AI Providers</a>
-    </div>
-
     <!-- Summary bar -->
-    <div class="summary-bar">
+    <div class="summary-bar part" id="dev-summary">
       <div class="sum-card"><div class="sum-num num-crit" id="cnt-CRITICAL">0</div><div class="sum-label">Critical</div></div>
       <div class="sum-card"><div class="sum-num num-high" id="cnt-HIGH">0</div><div class="sum-label">High</div></div>
       <div class="sum-card"><div class="sum-num num-med" id="cnt-MEDIUM">0</div><div class="sum-label">Medium</div></div>
       <div class="sum-card"><div class="sum-num num-low" id="cnt-LOW">0</div><div class="sum-label">Low</div></div>
       <div class="sum-card"><div class="sum-num num-info" id="cnt-total">0</div><div class="sum-label">Total stored</div></div>
       <div class="sum-card"><div class="sum-num num-ai" id="cnt-ai-analyzed">0</div><div class="sum-label">AI Panel Judged</div></div>
-      <div class="sum-card"><div class="sum-num" id="cnt-instances" style="color:var(--accent2);">0</div><div class="sum-label">Instances</div></div>
+      <div class="sum-card"><div class="sum-num" id="cnt-instances" style="color:var(--purple);">0</div><div class="sum-label">Instances</div></div>
       <div class="sum-card"><div class="sum-num" id="cnt-swarm-agents" style="color:var(--green);">0</div><div class="sum-label">Swarm Agents</div></div>
       <div class="sum-card"><div class="sum-num" id="cnt-download-num" style="color:var(--yellow);">1</div><div class="sum-label">Download #</div></div>
     </div>
@@ -917,13 +897,13 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
 
     {% if signed_in %}
     <!-- Pending Remediation (approve-first queue, added 2026-09-22) -->
-    <div class="panel" id="remediation-panel" style="display:none;">
+    <div class="panel part" id="remediation-panel" style="display:none;">
       <div class="panel-hdr">
         <div class="panel-title">
           &#9940; Pending Remediation
           <span class="badge-count" id="remediation-badge">0</span>
         </div>
-        <span style="font-size:10px;color:var(--text-muted);">A high-confidence AI consensus proposes these; nothing is blocked until you approve.</span>
+        <span style="font-size:12px;color:var(--text-muted);">A high-confidence AI consensus proposes these; nothing is blocked until you approve.</span>
       </div>
       <div class="tbl-scroll">
         <table id="remediation-table">
@@ -943,7 +923,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
     {% endif %}
 
     <!-- Live Threat Feed -->
-    <div class="panel">
+    <div class="panel part" id="dev-feed">
       <div class="panel-hdr">
         <div class="panel-title">
           🔍 Live Threat Feed
@@ -977,23 +957,82 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGearMen
       </div>
     </div>
 
+  </div>
+
+  <!-- ═══════════════════ SYSTEM ═══════════════════ -->
+  <aside>
+
+    <!-- THIS MACHINE — local agents -->
+    <div class="part" id="dev-machine">
+      <div class="section-hdr">🖥 Agents by machine <span class="count-chip" id="local-agent-count">0</span></div>
+      <div id="local-agents"></div>
+    </div>
+
+    <!-- NETWORK NODES -->
+    <div class="part" id="dev-nodes">
+      <div class="section-hdr">🌐 Network Nodes <span class="count-chip" id="node-count">0</span></div>
+      <div id="node-list"><div class="empty-msg" style="padding:12px 0;">Fetching nodes…</div></div>
+    </div>
+
+    <!-- AI SWARM -->
+    <div class="part" id="dev-ai">
+      <div class="section-hdr">🤖 AI Swarm <span class="count-chip ai-chip" id="ai-sidebar-count">0</span></div>
+      <div class="ai-mini">
+        <div class="ai-row"><span>Global AIs</span><span class="ai-val" id="ai-global-count">—</span></div>
+        <div class="ai-row"><span>Nodes w/ AI</span><span class="ai-val" id="ai-nodes-count">—</span></div>
+        <div class="ai-model-list" id="ai-model-list">
+          <div style="font-size:12px;color:var(--text-muted);text-align:center;padding:4px">Detecting providers…</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- GITHUB THREAT DB -->
+    <div class="part" id="dev-github">
+      <div class="section-hdr">⬆ GitHub Push <span class="count-chip" id="gh-badge">0</span></div>
+      <div class="panel">
+        <div class="gh-stats">
+          <div class="gh-stat"><div class="gh-num" id="gh-total">0</div><div class="gh-lbl">Committed</div></div>
+          <div class="gh-stat"><div class="gh-num" id="gh-pending">0</div><div class="gh-lbl">Pending</div></div>
+          <div class="gh-stat"><div class="gh-num" id="gh-last-lbl" style="font-size:12px;padding-top:4px">—</div><div class="gh-lbl">Last Push</div></div>
+        </div>
+        <div id="gh-check" style="padding:2px 14px;font-size:12px;color:var(--text-muted)"></div>
+        <div class="gh-recent" id="gh-recent">
+          <div class="empty-msg" style="padding:12px">Waiting for first commit…</div>
+        </div>
+        <div style="padding:6px 14px;text-align:right"><a href="https://github.com/gatsbysdream25-max/SwarmSentinel/tree/main/threats" target="_blank" rel="noopener" style="font-size:12px;color:var(--gh);text-decoration:none;">view repo ↗</a></div>
+      </div>
+    </div>
+
+    <!-- WINDOWS DEFENDER (hidden until a host actually reports Defender status) -->
+    <div class="part" id="defender-section" style="display:none">
+      <div class="section-hdr">🛡 Windows Defender</div>
+      <div class="def-mini">
+        <div class="def-row"><span>Status</span><span class="def-val" id="def-enabled">—</span></div>
+        <div class="def-row"><span>Real-Time</span><span class="def-val" id="def-realtime">—</span></div>
+        <div class="def-row"><span>Signatures</span><span class="def-val" id="def-sigver" style="font-size:12px">—</span></div>
+        <div class="def-row"><span>VirusTotal</span><span class="def-val" id="def-vt">—</span></div>
+      </div>
+      <div class="section-hdr" style="margin-top:10px">Events</div>
+      <div id="defender-log">
+        <div class="empty-msg">Awaiting Defender events…</div>
+      </div>
+    </div>
+
+  </aside>
+
     <!-- Collective Intelligence: the whole bottom of the page -->
-    <div class="panel" id="collective-panel">
+    <div class="panel part" id="collective-panel">
       <div class="panel-hdr">
         <div class="panel-title">
           🌐 Collective Intelligence
           <span class="badge-count badge-collective" id="collective-badge">0</span>
         </div>
-        <span style="font-size:10px;color:var(--text-muted);">Hub backend</span>
+        <span style="font-size:12px;color:var(--text-muted);">Hub backend</span>
       </div>
       <div id="collective-log" style="max-height:520px;overflow-y:auto;">
         <div class="empty-msg">Fetching collective data…</div>
       </div>
     </div>
-
-  
-
-  </div>
 </div>
 
 <div id="ssai-tip" role="tooltip"></div>
@@ -1056,8 +1095,16 @@ function setMode(mode) {
   document.getElementById('btn-mode-home').classList.toggle('active', isHome);
   document.getElementById('btn-mode-dev').classList.toggle('active', !isHome);
   try { localStorage.setItem('ssai_dashboard_mode', mode); } catch (e) {}
-  if (isHome) renderHomeView();
+  if (isHome) renderHomeView(); else devMenu.refresh();
 }
+const devMenu = SSAINav.menu(document.getElementById('dev-nav'), { offset: 52 });
+// A link may name the view (/dashboard#dev) or a part of the Developer view (/dashboard#dev-feed).
+function viewFromAddress() {
+  const id = location.hash.slice(1), part = id && document.getElementById(id);
+  if (id === 'home' || id === 'dev') return id;
+  return part && part.closest('#dev-screen') ? 'dev' : '';
+}
+window.addEventListener('hashchange', () => { const v = viewFromAddress(); if (v) setMode(v); });
 // Redraw a Home list without losing what the person has opened: the page re-renders every poll, which used to snap every
 // expanded card and "technical details" panel shut a few seconds after it was opened. Nothing is touched if the markup is the same.
 const _OPENABLE = '.home-ai-card, .home-tcard-tech';
@@ -1085,7 +1132,9 @@ function toggleHomeTech(btn) {
 document.addEventListener('DOMContentLoaded', function initMode() {
   let saved = 'dev';
   try { saved = localStorage.getItem('ssai_dashboard_mode') || 'dev'; } catch (e) {}
-  setMode(saved);
+  setMode(viewFromAddress() || saved);
+  const part = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+  if (part && part.closest('#dev-screen')) part.scrollIntoView();
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -1298,7 +1347,7 @@ function renderTable() {
     const blk = blockTarget(t);
     const idn = (t.identifiable || blk) ? `<button class="action-btn identify-btn" ${da('identifyThreat', [Number(t.id)])} title="What is this address?">🔍</button>` : '';
     const actionsCell = !g.anyPending
-      ? `<span style="font-size:9px;color:var(--text-muted);text-transform:uppercase;">${esc(t.status)}</span>${t.status === 'blocked' ? ` <button class="action-btn action-dismiss" ${da('threatActionGroup', [idsAttr, 'unblock'])} title="Undo the block">↩</button>` : ''}${idn}`
+      ? `<span style="font-size:12px;color:var(--text-muted);text-transform:uppercase;">${esc(t.status)}</span>${t.status === 'blocked' ? ` <button class="action-btn action-dismiss" ${da('threatActionGroup', [idsAttr, 'unblock'])} title="Undo the block">↩</button>` : ''}${idn}`
       : `<div class="threat-actions">
           ${idn}
           <button class="action-btn action-resolve" ${da('threatActionGroup', [idsAttr, 'resolve'])} title="Mark all resolved">✓</button>
@@ -1652,7 +1701,7 @@ function homeAiProviderGroups() {
 
 function renderAiCards(providers) {
   if (!providers.length) {
-    return `<div class="empty-msg">No AI providers connected yet. Add one from Developer view to start getting second opinions on findings.</div>`;
+    return `<div class="empty-msg">No AI providers connected yet. Add one under Settings, AI models, to start getting second opinions on findings.</div>`;
   }
   return providers.map(p => {
     const icon = AI_PROVIDER_ICON[p.provider] || '🤖';
@@ -1981,10 +2030,10 @@ function renderPendingRemediation(list) {
   body.innerHTML = list.map(p => {
     const when = new Date(p.proposed_at).toLocaleString();
     return `<tr>
-      <td style="font-size:11px;color:var(--text-muted);white-space:nowrap;">${when}</td>
+      <td style="font-size:12.5px;color:var(--text-muted);white-space:nowrap;">${when}</td>
       <td>${esc(p.kind)}</td>
       <td style="font-family:monospace;">${esc(p.target)}</td>
-      <td style="font-size:11px;">${esc(p.reason)}</td>
+      <td style="font-size:12.5px;">${esc(p.reason)}</td>
       <td style="white-space:nowrap;">
         <button class="action-btn action-resolve" ${da('approveRemediation', [p.id])} title="Apply this block">Approve</button>
         <button class="action-btn action-dismiss" ${da('rejectRemediation', [p.id])} title="Do nothing">Reject</button>
@@ -2102,7 +2151,7 @@ const PANEL_NOT_JUDGED_AFTER_MS = 24 * 3600 * 1000;
 // What the AI column says when there is no consensus yet (2026-12-14). It used to be a bare dash for every case, so a
 // finding still in the queue, one the panel gave up on and one never sent to the panel all looked the same.
 function renderNoVerdictCell(v, severity, timestamp, type) {
-  const muted = (text, tip) => `<span style="color:var(--text-muted);font-size:9px;cursor:help" title="${esc(tip)}">${esc(text)}</span>`;
+  const muted = (text, tip) => `<span style="color:var(--text-muted);font-size:12px;cursor:help" title="${esc(tip)}">${esc(text)}</span>`;
   const note = v && v.panel_status;
   if (note && note.status === 'gave_up') {
     return `<span class="ai-verdict-pill av-gaveup" title="${esc(`No AI model gave a usable answer after ${note.attempts || 'several'} tries`
@@ -2175,7 +2224,7 @@ function renderAiSwarmSidebar(totalCount, capabilities) {
 
   const modelList = document.getElementById('ai-model-list');
   if (!capabilities || !capabilities.length) {
-    modelList.innerHTML = `<div style="font-size:10px;color:var(--text-muted);text-align:center;padding:4px;">No AI providers active</div>`;
+    modelList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);text-align:center;padding:4px;">No AI providers active</div>`;
     return;
   }
   modelList.innerHTML = capabilities.map(c => {
@@ -2200,7 +2249,7 @@ function renderAiSwarmFromGlobal(data) {
   const models    = data.models || {};
   const keys      = Object.keys(models);
   if (!keys.length) {
-    modelList.innerHTML = `<div style="font-size:10px;color:var(--text-muted);text-align:center;padding:4px;">No AI providers active</div>`;
+    modelList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);text-align:center;padding:4px;">No AI providers active</div>`;
     return;
   }
   modelList.innerHTML = keys.map(k => {
@@ -2242,14 +2291,14 @@ function updateGitHubPanel(gh) {
   const recentEl = document.getElementById('gh-recent');
   if (recentEl && gh.recent && gh.recent.length) {
     recentEl.innerHTML = gh.recent.map(c =>
-      `<div style="padding:3px 0;border-bottom:1px solid var(--border);font-size:10px;">
+      `<div style="padding:3px 0;border-bottom:1px solid var(--border);font-size:12px;">
         <span style="color:var(--accent);font-family:monospace">${esc(c.hash)}</span>
         <span style="color:var(--text);margin-left:6px">${esc((c.message||'').slice(0,55))}</span>
         <span style="color:var(--text-muted);float:right">${timeSince(c.date)}</span>
       </div>`
     ).join('');
   } else if (recentEl && total > 0 && (!gh.recent || !gh.recent.length)) {
-    recentEl.innerHTML = `<div style="font-size:10px;color:var(--text-muted);padding:4px 0">${total} commits — loading history…</div>`;
+    recentEl.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:4px 0">${total} commits — loading history…</div>`;
   }
 }
 
@@ -2328,9 +2377,9 @@ function renderLocalAgents(agents) {
   const shown = new Set(agents.map(a => a.name));
   const offList = agentMenu ? Object.values(agentMenu).filter(m => !m.enabled && !shown.has(m.name)) : [];
   const offHtml = offList.length ? `<details data-group="__off__" ${openAgentGroups.has('__off__') ? 'open' : ''} style="margin-bottom:8px">
-      <summary style="cursor:pointer;padding:5px 8px;background:var(--surface2);border-radius:4px;font-size:11px;font-weight:600;color:var(--text);user-select:none;list-style:none;display:flex;justify-content:space-between">
+      <summary style="cursor:pointer;padding:5px 8px;background:var(--surface2);border-radius:4px;font-size:12.5px;font-weight:600;color:var(--text);user-select:none;list-style:none;display:flex;justify-content:space-between">
         <span>⏻ <span style="color:var(--accent)">Switched off</span></span>
-        <span style="font-weight:400;font-size:10px">${offList.length}</span>
+        <span style="font-weight:400;font-size:12px">${offList.length}</span>
       </summary>
       <div style="padding-top:6px">${offList.map(m => `<div class="agent-card" title="${esc(m.notes)}">
         <div class="agent-name">${esc(m.name)}</div>
@@ -2357,9 +2406,9 @@ function renderLocalAgents(agents) {
     }).join('');
 
     return `<details data-group="${esc(host)}" ${openAgentGroups.has(host) ? 'open' : ''} style="margin-bottom:8px">
-      <summary style="cursor:pointer;padding:5px 8px;background:var(--surface2);border-radius:4px;font-size:11px;font-weight:600;color:var(--text);user-select:none;list-style:none;display:flex;justify-content:space-between;align-items:center;">
+      <summary style="cursor:pointer;padding:5px 8px;background:var(--surface2);border-radius:4px;font-size:12.5px;font-weight:600;color:var(--text);user-select:none;list-style:none;display:flex;justify-content:space-between;align-items:center;">
         <span>🖥 <span style="color:var(--accent)">${esc(host)}</span></span>
-        <span style="font-weight:400;font-size:10px">${activeCount}/${list.length} active</span>
+        <span style="font-weight:400;font-size:12px">${activeCount}/${list.length} active</span>
       </summary>
       <div style="padding-top:6px">${cards}</div>
     </details>`;
@@ -2443,7 +2492,7 @@ function addDefenderEvent(ev) {
   const div = document.createElement('div');
   div.className = 'def-event';
   div.innerHTML = `
-    <span style="color:${col};font-weight:700;font-size:9px">${esc(String(sev))}</span>
+    <span style="color:${col};font-weight:700;font-size:12px">${esc(String(sev))}</span>
     <span class="def-name">${esc(ev.name)}</span>
     <span class="def-res">${esc(ev.resources)}</span>
     <span class="time-text">${ev.detected_at ? new Date(ev.detected_at).toLocaleTimeString() : ''}</span>`;

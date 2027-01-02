@@ -1,0 +1,26 @@
+{# The Settings sections and what is inside each. One list, used by the side menu of Settings itself and of the dashboard's
+   Developer view, so the two cannot disagree. `settings_base` is '' on the Settings page and '/settings' elsewhere.
+   data-words: other words a person may type in "Find a setting". #}
+{% macro section(id, title, parts, words='') %}
+  <div class="side-sec" data-section="{{ id }}">
+    <div class="side-row">
+      <a class="side-top" href="{{ settings_base }}#{{ id }}" data-words="{{ words }}">{{ title }}</a>
+      <button type="button" class="side-caret" aria-expanded="false" aria-controls="sub-{{ id }}" aria-label="Show what is in {{ title }}"></button>
+    </div>
+    <div class="side-sub" id="sub-{{ id }}">
+      {% for part in parts %}<a href="{{ settings_base }}#{{ part[0] }}" data-words="{{ part[2] if part|length > 2 else '' }}">{{ part[1] }}</a>
+      {% endfor %}
+    </div>
+  </div>
+{% endmacro %}
+<input type="search" class="side-find" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off">
+<div class="side-none" role="status" hidden>Nothing matches.</div>
+{{ section('overview', 'Overview', [('protection', 'Protection level', 'capability can cannot'), ('version-line', 'Version and updates', 'release update upgrade')], 'home status summary') }}
+{{ section('coverage', 'Defence coverage', [('cov-identify', 'Identify'), ('cov-protect', 'Protect'), ('cov-detect', 'Detect'), ('cov-respond', 'Respond'), ('cov-recover', 'Recover'), ('cov-attack', 'ATT&CK techniques', 'mitre')], 'nist jobs gaps') }}
+{{ section('machines', 'Machines', [('machines-list', 'Your machines', 'nodes computers credential revoke'), ('machines-add', 'Add a machine', 'enrollment enrolment code node extension browser windows linux')]) }}
+{{ section('agents', 'Agents', [('agents-on', 'Switched on'), ('agents-off', 'Switched off')], 'sensors watchers detectors') }}
+{{ section('models', 'AI models', [('voters-summary', 'Who votes', 'panel consensus exam'), ('models-on', 'Switched on', 'api key provider'), ('models-off', 'Switched off', 'api key provider groq gemini'), ('models-add', 'Add a local model', 'ollama download'), ('models-routing', 'Local analyzer routing', 'severity hermes watchtower')], 'panel llm providers keys') }}
+{{ section('automatic', 'Automatic response', [('auto-card', 'Status and switches', 'dry run master break-glass stop block pause'), ('auto-alerts', 'Alerts', 'notify email webhook test'), ('auto-history', 'What it did', 'log undo blocked')]) }}
+{{ section('exceptions', 'Exceptions', [('ignored-ports', 'Ignored ports', 'allowlist allow port silence'), ('dismissed', 'Dismissed findings', 'reopen false alarm'), ('grants', 'Standing permissions', 'autonomy grant without asking revoke')], 'ignore allow') }}
+{{ section('connections', 'Connections', [('ms-card', 'Copilot and Teams', 'microsoft entra azure bot'), ('tok-card', 'Private update repository', 'github token')]) }}
+{{ section('account', 'Account', [('account-password', 'Change password'), ('account-signout', 'Sign out', 'log out')]) }}

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027-01-02 (v0.1.22): a side menu for everything, and threats that used to slip past
+
+- **Every part of Settings is one click away.** The side menu lists what is inside each section, marks where you are, and has a
+  "Find a setting" box. The Developer view has the same menu, plus links with live counts to each of its own panels.
+- **Easier to read.** The dashboard and the setup page had 8 to 11 pixel text in low-contrast grey; no text is under 12 pixels now and
+  every text colour keeps a contrast of at least 4.5:1. Both pages and the menus also fit a phone.
+- **New: Settings, Exceptions.** See and undo what SwarmSentinel was told to ignore: ignored ports, dismissed findings (reopen them) and
+  standing permissions. Ignored ports could be added before, but no page showed them or took them back.
+- In the Developer view the agents, nodes and AI panels moved from the left to the right (under the findings on a smaller screen).
+- **A finding that changes, gets worse or comes back is judged again.** It used to keep the AI panel's old verdict. A verdict on one
+  machine's file or program is no longer reused for another machine.
+- **New signs of an attack on Linux:** a shell whose input and output are a network connection, a program that runs only from memory or
+  was deleted from a temporary folder while running, and a connection to the internet by a shell or by a program in a temporary folder.
+- **Alerts say more.** A changed start-up file is described (for example: downloads something and runs it at once) without sending its
+  text. Connection alerts name the program when it can be seen. A connection flagged only for its port number says so.
+- Root and password sign-ins from the internet are medium, so the panel judges them. A second account with root's rights, or an
+  emptied password, is critical.
+
 ## 2027-01-01 (v0.1.21): clearer Defender findings, fewer false alarms
 
 - **Defender findings say what happened** (Windows agent 0.2.4): whether Defender removed, quarantined or blocked the threat or

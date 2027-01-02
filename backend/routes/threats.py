@@ -75,7 +75,8 @@ def _threat_from_data(data):
 
 @threats_bp.route('/', methods=['GET'])
 def get_threats():
-    """List threats newest first, a page at a time. Optional filters: severity, unanalyzed and needs_consensus."""
+    """List threats newest first, a page at a time. Optional filters: severity, status, unanalyzed
+    and needs_consensus."""
     # FIX #9: server-side pagination — was loading all 4400+ rows on every request.
     # Default limit 200; callers pass ?limit=N&offset=M.
     # Also support optional ?severity= and ?unanalyzed=true filters so AI agents
@@ -91,6 +92,12 @@ def get_threats():
     elif sev_filter == 'high+':
         # Convenience: severity=high+ means high or critical
         q = q.filter(Threat.severity.in_(['high', 'critical']))
+
+    status = request.args.get('status', '').strip().lower()          # e.g. dismissed, for the list in Settings
+    if status:
+        if status not in _VALID_STATUSES:
+            return jsonify({'error': 'status must be one of ' + ', '.join(sorted(_VALID_STATUSES))}), 400
+        q = q.filter(Threat.status == status)
 
     if request.args.get('unanalyzed', '').lower() in ('true', '1', 'yes'):
         q = q.filter(Threat.ai_analyzed == False)  # noqa: E712
