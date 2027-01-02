@@ -137,6 +137,55 @@ def observe(threat, new_severity, now: datetime) -> dict:
     return {'realert': True, 'reason': 'escalated' if escalated else 'interval'}
 
 
+ASK_AGAIN = 'asked_again'
+SAME_CHANGE_QUIET = timedelta(hours=1)
+
+
+def stored_verdict(threat) -> dict:
+    """The AI verdict kept on a finding as a dict, possibly empty."""
+    try:
+        v = json.loads(threat.ai_verdict) if isinstance(threat.ai_verdict, str) else threat.ai_verdict
+    except ValueError:
+        v = None
+    return v if isinstance(v, dict) else {}
+
+
+def ask_again(threat, now: datetime, why: str) -> None:
+    """Hand a finding back to the AI panel because it is no longer what the panel judged (2027-01-02). A finding keeps one row for
+    life, so a file judged harmless last week and turned into a back door today kept last week's verdict. The old consensus is
+    removed, which is what puts the finding back in the panel's queue; the note says when and why, and the agent's answer must
+    name that time (`answers`), so an answer about the old version cannot be stored over the new one."""
+    v = stored_verdict(threat)
+    earlier = v.pop('consensus', None)
+    v.pop('answers', None)
+    note = {'status': ASK_AGAIN, 'at': now.isoformat(), 'reason': why}
+    if isinstance(earlier, dict) and earlier.get('consensus_verdict'):
+        note['earlier_verdict'] = str(earlier['consensus_verdict'])
+    v['panel_status'] = note
+    threat.ai_verdict = json.dumps(v)
+
+
+def open_request(verdict: dict) -> Optional[str]:
+    """The time of an unanswered ask_again() in a stored verdict, or None."""
+    note = verdict.get('panel_status')
+    return note.get('at') if isinstance(note, dict) and note.get('status') == ASK_AGAIN else None
+
+
+def new_event_needs_verdict(threat, new_severity, new_description, now: datetime) -> bool:
+    """A NEW_EVENT_TYPES finding was reported again at the severity it has: does the panel need to look again? Yes when the text
+    differs. When it reads the same, at most once an hour, so a file that keeps changing cannot keep the panel busy."""
+    if threat.type not in NEW_EVENT_TYPES or more_severe(threat.severity, new_severity) or not more_severe(new_severity, 'low'):
+        return False
+    if (new_description or '') != (threat.description or ''):
+        return True
+    from agents import recall
+    consensus = stored_verdict(threat).get('consensus')
+    if not isinstance(consensus, dict):
+        return False                                          # still waiting: the panel will see this text anyway
+    judged = recall.verdict_epoch({'first_seen': utc(threat.first_seen).isoformat() if threat.first_seen else None}, consensus)
+    return judged is None or now.timestamp() - judged >= SAME_CHANGE_QUIET.total_seconds()
+
+
 def _ago(delta: timedelta) -> str:
     s = max(0, int(delta.total_seconds()))
     for unit, size in (('day', 86400), ('hour', 3600), ('minute', 60)):

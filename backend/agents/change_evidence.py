@@ -214,6 +214,19 @@ def _harmless_event(path: str, kind: str, name: str, info: dict, passwd_new: dic
     return False, f"{name} was changed ({kind})"
 
 
+def _grave(path: str, events) -> str:
+    """The change that gives someone full control of this machine, in words, or ''. Looked for among ALL the changes: the reason
+    used to name only the first one, so a deleted user could hide a second root account (2027-01-02)."""
+    for kind, name, info in events:
+        before, after = (info.get("before") or {}, info.get("after") or {}) if kind == "changed" else ({}, info)
+        if path == "/etc/passwd" and name != "root" and kind in ("added", "changed"):
+            if after.get("uid") == 0 and before.get("uid") != 0:
+                return f"{name} now has uid 0: a second root account with full control of this machine"
+        if path == "/etc/shadow" and kind in ("added", "password-changed") and after.get("empty"):
+            return f"{name} now has an EMPTY password (anyone can log in)"
+    return ""
+
+
 def assess(path: str, old_text: Optional[str], new_text: str, log_lines: Iterable[str], change_time: datetime,
            passwd_text: Optional[str] = None, group_text: Optional[str] = None, old_snapshot: Optional[dict] = None) -> dict:
     """Decide whether a content change to `path` may be skipped. Never raises.
@@ -240,6 +253,9 @@ def _assess(path, old_text, new_text, log_lines, change_time, passwd_text, group
         # The bytes changed but nothing account-related did (comments, ordering, whitespace): we cannot explain a change we
         # cannot see, so it is still reported.
         return {"harmless": False, "reason": "the file changed but no account changed (comments or order?)", "changes": []}
+    grave = _grave(path, events)
+    if grave:
+        return {"harmless": False, "grave": True, "reason": grave, "changes": changes}
     passwd_new = snapshot("/etc/passwd", passwd_text) if passwd_text is not None else (new if path == "/etc/passwd" else {})
     group_new = snapshot("/etc/group", group_text) if group_text is not None else (new if path == "/etc/group" else {})
     for kind, name, info in events:

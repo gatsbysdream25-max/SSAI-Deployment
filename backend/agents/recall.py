@@ -9,6 +9,9 @@ What counts as "the same indicator":
   * a public URL / IP / domain is judged on its own, so its key is just the canonical indicator;
   * an internal address, host:port endpoint or anything else is only meaningful with its context, so its key
     also carries the threat category ("suspicious-port|10.0.0.5:8080");
+  * something that belongs to one machine at one moment (a file path, a process id, a port on localhost, a sudo user) has no
+    key either (2027-01-02): "/etc/crontab" judged harmless on one machine says nothing about that file on another, and a
+    process id is soon used by a different program;
   * a masked indicator ("192.168.xxx.xxx") identifies nothing, so it has no key and is never recalled.
 
 A verdict is remembered only for as long as it is likely to stay true: a malicious verdict for a week, a
@@ -32,6 +35,7 @@ _LOCAL_SUFFIXES = ('.local', '.lan', '.home', '.internal', '.localdomain', '.int
 _MASKED = re.compile(r'(\d\.x{2,}|x{2,}\.\d|x{2,}\.x{2,})', re.I)
 _DOMAIN = re.compile(r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
 _HOSTPORT = re.compile(r'^(?P<host>[^\s:/]+):(?P<port>\d{1,5})$')
+_ONE_MACHINE = re.compile(r'^(?:/|[A-Za-z]:\\|(?:process|sudo|ssh|file|service|disk|task)://|(?:localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)(?::\d+)?$)', re.I)
 _DEFAULT_PORTS = {'http': 80, 'https': 443, 'ftp': 21}
 MAX_INDICATOR_LEN = 2048
 MIN_CONFIDENCE = 50          # below this the panel itself calls a verdict "Low confidence" (panel_rules._quorum): ask again, don't replay
@@ -117,7 +121,7 @@ def normalize_indicator(raw):
 def recall_key(indicator, category=None):
     """The cache key for (indicator, category), or None when the indicator cannot be matched safely."""
     n = normalize_indicator(indicator)
-    if n is None:
+    if n is None or _ONE_MACHINE.match(indicator.strip()):
         return None
     if n['public'] and n['kind'] in ('url', 'ip', 'domain'):
         return n['key']

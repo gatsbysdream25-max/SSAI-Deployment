@@ -2117,6 +2117,10 @@ function renderNoVerdictCell(v, severity, timestamp, type) {
     return muted('not sent to AI', 'Low and info findings are not sent to the AI panel. They are only logged, or handled by fixed '
       + 'rules if a person switched automatic response on.');
   }
+  if (note && note.status === 'asked_again' && Date.now() - new Date(note.at) <= PANEL_NOT_JUDGED_AFTER_MS) {
+    return muted('judging again', `The AI panel will look at this again: ${note.reason || 'it changed'}.`
+      + (note.earlier_verdict ? ` Its earlier verdict was ${note.earlier_verdict}.` : ''));
+  }
   const age = timestamp ? Date.now() - new Date(timestamp) : 0;
   if (age > PANEL_NOT_JUDGED_AFTER_MS) {
     return muted('⚠ not judged', 'No AI verdict after a day. The panel may be far behind, or this arrived while the agents were '

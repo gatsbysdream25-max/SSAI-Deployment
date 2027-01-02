@@ -39,6 +39,7 @@ import ssai_config
 import quarantine_dropbox
 import agent_catalog
 import recall
+import startup_signs
 import finding_flow
 import injection_guard
 import local_evidence
@@ -1166,6 +1167,9 @@ class AuthLogAgent(BaseAgent):
             ip = ssh_source(line) or 'unknown'
             user = user_match.group(1) if user_match else 'unknown'
             self._login_after_failures(ip, user, now)
+            by_password = 'Accepted publickey' not in line
+            # the panel judges medium and above: root, or a password alone, from the internet must reach it (2027-01-02)
+            risky = ip != 'unknown' and not _is_private_ip(ip) and (user == 'root' or by_password)
             key = f'{ip}:{user}'
             _local_node_ip = os.environ.get('NODE1_IP', '')
             if key not in self._seen and ip not in ('127.0.0.1', '::1', _local_node_ip):
@@ -1173,8 +1177,9 @@ class AuthLogAgent(BaseAgent):
                 self._submit(
                     url=ip,
                     threat_type='ssh-login',
-                    severity='low',
-                    description=f'SSH login from {ip}',
+                    severity='medium' if risky else 'low',
+                    description=(f'SSH login as {user} from {ip} {"with a password" if by_password else "with a key"}'
+                                 + (', from an address on the internet' if risky else '')),
                     detected_by=self.name_id,
                 )
 
@@ -1537,6 +1542,52 @@ class ProcessMonitorAgent(BaseAgent):
             pass                                      # not allowed to look: keep the alert
         return True
 
+    @staticmethod
+    def _kernel_address(text):
+        """'0100007F:1F90' from /proc/net/tcp -> '127.0.0.1:8080' (each 4-byte group is stored back to front)."""
+        host, _, port = text.partition(':')
+        raw = b''.join(bytes.fromhex(host[i:i + 8])[::-1] for i in range(0, len(host), 8))
+        ip = ipaddress.ip_address(raw)
+        ip = getattr(ip, 'ipv4_mapped', None) or ip
+        return f'[{ip}]:{int(port, 16)}' if ip.version == 6 else f'{ip}:{int(port, 16)}'
+
+    @classmethod
+    def network_shell(cls, pid, args, exe):
+        """The remote address when a shell reads its commands from, and writes its answers to, one open network connection: what a
+        reverse shell is, however it was started or named. None for every other process. An SSH session is not one: sshd sits
+        between, on a pipe or a terminal. A shell that was given a terminal afterwards is not seen here."""
+        names = {os.path.basename(exe).lower(), (args.split() or [''])[0].rsplit('/', 1)[-1].lstrip('-').lower()}
+        if not names & cls.SHELLS:
+            return None
+        try:
+            links = [os.readlink(f'/proc/{pid}/fd/{n}') for n in (0, 1)]
+            if links[0] != links[1] or not links[0].startswith('socket:['):
+                return None
+            inode = links[0][8:-1]
+            for table in ('tcp', 'tcp6'):
+                try:
+                    with open(f'/proc/{pid}/net/{table}') as f:
+                        rows = [line.split() for line in f.readlines()[1:]]
+                except FileNotFoundError:
+                    continue                          # no IPv6 here
+                for row in rows:
+                    if len(row) > 9 and row[9] == inode and row[3] == '01':       # 01: established
+                        return cls._kernel_address(row[2])
+        except (OSError, ValueError):
+            pass                                      # gone, or not allowed to look
+        return None
+
+    @classmethod
+    def vanished_program(cls, exe):
+        """The kernel's link says the program has no file: it was started from memory, or deleted from a temp folder while it runs.
+        Both hide it from a person looking for it. A program deleted elsewhere is ordinary: every upgrade does that. Container
+        runtimes start themselves from memory on purpose."""
+        if exe.startswith('/memfd:'):
+            return None if re.match(r'/memfd:(runc|crun|libcontainer)', exe) else 'memory-only-program'
+        if exe.endswith(' (deleted)') and exe.startswith(cls.TEMP_DIRS) and not exe.startswith('/tmp/.mount_'):
+            return 'deleted-temp-program'
+        return None
+
     def setup(self):
         self._flagged = _BoundedSet(10000)
         self._cpu = {}                    # pid -> (cpu seconds, wall time, pinned since or None)
@@ -1577,7 +1628,16 @@ class ProcessMonitorAgent(BaseAgent):
                     continue
                 pid, ppid, user, cpu, args = bits
                 alive.add(pid)
-                pattern = self.classify(args)
+                try:
+                    exe = os.readlink(f'/proc/{pid}/exe')
+                except OSError:
+                    exe = ''                          # a kernel thread, gone already, or not ours to read
+                remote = self.network_shell(pid, args, exe)
+                if remote:
+                    here_only = remote.startswith(('127.', '[::1]'))
+                    self._report('network-shell', pid, user, args, f'connected to {remote}', 'high' if here_only else 'critical')
+                    continue
+                pattern = self.classify(args) or self.vanished_program(exe)
                 if not pattern and self.impersonates_kernel(pid, ppid, args) and self.has_program(pid):
                     pattern = 'fake-kernel-thread'
                 if not pattern and self.hidden_temp_by_path(pid, args):
@@ -1593,7 +1653,7 @@ class ProcessMonitorAgent(BaseAgent):
         except Exception as e:
             self._problem('process check', e)
 
-    def _report(self, pattern, pid, user, args):
+    def _report(self, pattern, pid, user, args, detail='', severity='high'):
         key = f'{pattern}:{pid}'
         if key in self._flagged:
             return
@@ -1601,8 +1661,8 @@ class ProcessMonitorAgent(BaseAgent):
         self._submit(
             url=f'process://{pid}',
             threat_type='suspicious-process',
-            severity='high',
-            description=f'Suspicious process detected ({pattern}): {user} {pid} {args.strip()[:150]}',
+            severity=severity,
+            description=f'Suspicious process detected ({pattern}{", " + detail if detail else ""}): {user} {pid} {args.strip()[:150]}',
             detected_by=self.name_id,
         )
 
@@ -1659,6 +1719,14 @@ class SocketWatchAgent(BaseAgent):
             detected_by=self.name_id,
         )
 
+    @staticmethod
+    def _odd_connection(owners):
+        """(a shell holds this connection, a program in a temp folder holds it) for [(program name, pid)]."""
+        shell = any(name.lower() in ProcessMonitorAgent.SHELLS for name, _ in owners)
+        paths = [ProcessMonitorAgent.program_path(pid, '') for _, pid in owners]
+        temp = any(p.startswith(ProcessMonitorAgent.TEMP_DIRS) and not p.startswith('/tmp/.mount_') for p in paths)
+        return shell, temp
+
     def _scan_connections(self):
         """Look at established outbound connections to public addresses: check each against the threat feeds and flag
         connections to ports often used by malware to phone home."""
@@ -1683,13 +1751,19 @@ class SocketWatchAgent(BaseAgent):
                 if hit is not None:
                     self._report_intel(hit, line)
                 key = f'[{ip}]:{port}' if ':' in ip else f'{ip}:{port}'
-                if port in self.SUSPICIOUS_PORTS and key not in self._seen:
+                owners = re.findall(r'\("([^"]+)",pid=(\d+)', line)
+                shell, temp = self._odd_connection(owners)
+                if (port in self.SUSPICIOUS_PORTS or shell or temp) and key not in self._seen:
                     self._seen.add(key)
+                    why = ('a command shell should not talk to the internet by itself' if shell else
+                           'the program runs from a temporary folder' if temp else 'a port malware often uses')
+                    named = ', '.join(sorted({name for name, _ in owners}))
                     self._submit(
                         url=key,
                         threat_type='c2-beacon',
-                        severity='high',
-                        description=f'Suspicious outbound connection to {key} — possible C2 channel',
+                        severity='critical' if shell else 'high',
+                        description=(f'Suspicious outbound connection to {key} — possible C2 channel ({why}); '
+                                     + (f'program: {named}' if named else 'the program could not be seen')),
                         detected_by=self.name_id,
                     )
         except Exception as e:
@@ -2147,13 +2221,25 @@ class SwarmConsensusAgent(BaseAgent):
                     threats.append(t)
         return threats
 
+    @classmethod
+    def _asked_again(cls, t):
+        """When the hub asked for a new verdict because the finding changed (findings.ask_again), or None."""
+        note = cls._prior_verdict(t).get('panel_status')
+        return note.get('at') if isinstance(note, dict) and note.get('status') == 'asked_again' else None
+
+    @classmethod
+    def _ticket(cls, t):
+        """What `_processed` remembers: the finding, or this one request to look at it again."""
+        at = cls._asked_again(t)
+        return (t.get('id'), at) if at else t.get('id')
+
     def _pick_batch(self, threats):
         """The findings waiting for a verdict this cycle, newest first. How many of them the panel is asked about is decided
         in _judge_waiting. Returns (list of (finding, earlier verdict), how many were judgeable)."""
         batch = []
         judgeable = 0                    # waiting AND in scope: older backlog rows are skipped on purpose and must not raise the alarm
         for t in threats:
-            if t.get('id') in self._processed or not self._in_scope(t):
+            if self._ticket(t) in self._processed or not self._in_scope(t):
                 continue
             existing = self._prior_verdict(t)
             if 'consensus' in existing:
@@ -2171,7 +2257,8 @@ class SwarmConsensusAgent(BaseAgent):
         budget = _scaled(self.interval) * self.CYCLE_SHARE
         asked = 0
         for threat, existing_verdict in waiting:
-            reused = self._recalled(threat)          # already judged? reuse it rather than ask the panel again
+            # already judged? (a finding that changed needs a verdict of its own)
+            reused = None if self._asked_again(threat) else self._recalled(threat)          # reuse it rather than ask the panel again
             if reused is None:
                 out_of_time = asked >= self.PANEL_BATCH and self._clock() - started > budget
                 if asked >= self.PANEL_BATCH_MAX or out_of_time:
@@ -2188,7 +2275,7 @@ class SwarmConsensusAgent(BaseAgent):
         # own local model; saving a verdict marks the threat analysed (PUT /threats/<id>).
         if t.get('severity') not in ('medium', 'high', 'critical'):
             return False
-        ts = t.get('timestamp')
+        ts = self._asked_again(t) or t.get('timestamp')
         if not ts:
             return False
         try:
@@ -2242,6 +2329,9 @@ class SwarmConsensusAgent(BaseAgent):
         if reused is None:                           # only now: before the independent check a disputed verdict looks sound
             self.recall.put(threat.get('url'), threat.get('type'), consensus, threat.get('id'))
         merged = dict(existing_verdict)
+        merged.pop('answers', None)
+        if self._asked_again(threat):
+            merged['answers'] = self._asked_again(threat)          # the hub refuses an answer about an older version
         merged.pop('panel_status', None)             # an earlier "gave up" note no longer applies once there is a verdict
         merged['consensus'] = consensus
         self._save_verdict(threat, merged, consensus)
@@ -2278,7 +2368,8 @@ class SwarmConsensusAgent(BaseAgent):
         if n >= self.MAX_ATTEMPTS:
             self.log.warning(f'Threat {tid}: no AI verdict after {n} attempts '
                              f'(primary and fallback panels both empty); giving up')
-            self._processed.add(tid)
+            self._processed.add(threat['id'])
+            self._processed.add(self._ticket(threat))
             self._fail_counts.pop(tid, None)
             self._mark_gave_up(threat, n)
         else:
@@ -2311,12 +2402,16 @@ class SwarmConsensusAgent(BaseAgent):
         except requests.exceptions.RequestException as e:
             self.log.warning(f'Consensus save failed for threat {threat["id"]}: {e}')
             return
+        if put.status_code == 409:
+            self.log.info(f'Threat {threat["id"]} changed while the panel was judging it; it will be judged again')
+            self._last_judged = time.time()
         if put.status_code == 200:
             self.log.info(f'Consensus for threat {threat["id"]}: '
                           f'{consensus.get("consensus_verdict")} '
                           f'({(consensus.get("quorum") or {}).get("label") or str(consensus.get("ai_count")) + " AI(s)"}: {consensus.get("ai_sources")})'
                           + (f' [recalled from threat {consensus["recalled_from"]}]' if 'recalled_from' in consensus else ''))
             self._processed.add(threat['id'])
+            self._processed.add(self._ticket(threat))
             self._last_judged = time.time()
 
     def _report_health(self):
@@ -2842,7 +2937,7 @@ class HostHealthAgent(BaseAgent):
                 self.log.info(f'FileIntegrity: {p} changed, not reported: {verdict["reason"]} ({", ".join(verdict["changes"])})')
                 return None
             detail = f'{verdict["reason"]}' + (f'; changes: {", ".join(verdict["changes"][:6])}' if verdict['changes'] else '')
-            return 'medium', f'Contents of {p} changed: {detail}'
+            return 'critical' if verdict.get('grave') else 'medium', f'Contents of {p} changed: {detail}'
         update = self._from_update(p, digest)
         if update:
             return 'low', update
@@ -3103,6 +3198,11 @@ class HostHealthAgent(BaseAgent):
             if mtime is not None and self._package_explains(p, mtime):
                 self.log.info(f'FileIntegrity: {p} changed during a package install and belongs to a package; not reported')
                 continue
+            if mtime is not None:                           # new or changed: say what it does (never the file's own text)
+                danger, what = startup_signs.describe(p, ProcessMonitorAgent.classify)
+                text += f'.{what}'
+                if danger and sev != 'critical':
+                    sev = 'high'
             self._submit(url=p, threat_type='persistence-change', severity=sev, description=text,
                          detected_by=self.name_id)
         if reports or new_locs or self._p_state != before:

